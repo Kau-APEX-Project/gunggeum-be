@@ -186,13 +186,20 @@ def wrap_terms(text: str, lang: str, table: dict[str, dict[str, str]], notice: b
     번역 뒤 unwrap_terms 가 그 언어 카드 표기로 바꿈 → 영어·태국어가 같은 방식, 카드 링크도 맞음.
     안기겸 검토(2026-11-10, 300문장 772항목): 괄호 설명까지 넣기 84.1%, 이름만 넣고 뒤에 붙이기 94.2%, 번역 제외 표시 99.2%.
     로마자 이름이 없거나 다른 용어와 겹치면 GGT 토큰. 돌려주는 표: {감싼 글자: 그 언어 표기}
-    notice=True (공지): 일반 낱말과 같은 용어(notice_plain_words.csv)와 동사로 쓰인 용어('조정됩니다')는 감싸지 않음"""
+    notice=True (공지): 일반 낱말과 같은 용어(notice_plain_words.csv, 앞 어절이 다른 용어면 감쌈)와 동사로 쓰인 용어('조정됩니다')는 감싸지 않음"""
     if not table:
         return text, {}
     terms = term_table(lang, table)
-    if notice:
-        terms = notice_terms(terms)
+    plain = notice_plain_words() if notice else frozenset()
     items = list(_each_term(text, terms))
+    # 공지: 일반 낱말과 같은 용어는 감싸지 않음. 단 바로 앞 어절(같은 줄, 공백만 사이)에 다른 용어가 있으면 이름으로 봄
+    # ('관람 시간 조정 안내' → 그대로, '근정전앞 조정에서는' → 감쌈) (이슈 #31)
+    for i, (head, term, rest) in enumerate(items):
+        if term in plain:
+            _, before, _ = items[i - 1] if i else ('', None, '')
+            named = before and before not in plain and head and not head.strip(' ')
+            if not named:
+                items[i] = (head, None, term + rest)
     inner = _paren_inner(items)
     normal = {t for i, (_, t, _) in enumerate(items) if t and i not in inner}
     marks: dict[str, str] = {}
