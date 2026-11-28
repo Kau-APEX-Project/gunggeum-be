@@ -9,7 +9,8 @@
      ← {"type":"ping"} · {"type":"resume","lastSeq":37}
      → {"type":"subtitle",...} · {"type":"gap","fromSeq","toSeq"} · {"type":"mic","on"} · {"type":"session_ended"} · {"type":"pong"}
 
-닫는 코드: 4400 잘못된 언어 · 4401 토큰 오류 · 4404 없는 세션 · 4410 이미 끝난 세션 · 1000 세션 종료."""
+닫는 코드: 4400 잘못된 언어 · 4401 토큰 오류 · 4404 없는 세션 · 4410 이미 끝난 세션 · 1000 세션 종료
+          · 1013 잠시 후 다시 연결 (Redis 재시작 등 일시 장애)."""
 import asyncio
 import json
 import logging
@@ -19,6 +20,7 @@ from contextlib import suppress
 import re
 
 from fastapi import APIRouter, WebSocket
+from redis.exceptions import RedisError
 
 from app import store
 from app.db import ensure_schema
@@ -29,6 +31,7 @@ from app.settings import LANGS, flag
 log = logging.getLogger('gunggeum.live')
 router = APIRouter()
 POI_ID = re.compile(r'[\w:.\-]{1,80}')  # pois.json 의 id
+TRY_AGAIN = 1013  # 일시 장애: 앱은 잠시 뒤 다시 연결
 
 
 class Socket:
@@ -81,8 +84,18 @@ async def run_until_first(*coros) -> None:
 
 
 async def finish(coro) -> None:
-    """정리 작업은 핸들러가 취소돼도 끝까지 돌게 함 (관람객 수·마이크 상태가 Redis 에 남지 않게)"""
-    await asyncio.shield(asyncio.ensure_future(coro))
+    """정리 작업은 핸들러가 취소돼도 끝까지 돌게 함 (관람객 수·마이크 상태가 Redis 에 남지 않게).
+    Redis 가 내려가 있으면 정리를 못 하고 넘어감 (상태는 TTL·다음 연결에서 다시 맞춰짐)"""
+    try:
+        await asyncio.shield(asyncio.ensure_future(coro))
+    except RedisError as e:
+        log.warning('소켓 정리 중 Redis 오류: %r', e)
+
+
+async def redis_down(ws: WebSocket, e: Exception) -> None:
+    log.warning('Redis 오류로 소켓을 닫음 (1013): %r', e)
+    with suppress(Exception):
+        await ws.close(code=TRY_AGAIN)
 
 
 async def open_session(ws: WebSocket, code: str):
@@ -97,6 +110,13 @@ async def open_session(ws: WebSocket, code: str):
 
 @router.websocket('/ws/sessions/{code}/listen')
 async def listen(ws: WebSocket, code: str, lang: str = 'en'):
+    try:
+        await _listen(ws, code, lang)
+    except RedisError as e:
+        await redis_down(ws, e)
+
+
+async def _listen(ws: WebSocket, code: str, lang: str):
     pool, row = await open_session(ws, code)
     if row is None:
         return
@@ -145,6 +165,13 @@ async def listen(ws: WebSocket, code: str, lang: str = 'en'):
 
 @router.websocket('/ws/sessions/{code}/guide')
 async def guide(ws: WebSocket, code: str, token: str = ''):
+    try:
+        await _guide(ws, code, token)
+    except RedisError as e:
+        await redis_down(ws, e)
+
+
+async def _guide(ws: WebSocket, code: str, token: str):
     pool, row = await open_session(ws, code)
     if row is None:
         return
@@ -157,7 +184,24 @@ async def guide(ws: WebSocket, code: str, token: str = ''):
     await mark_live(pool, r, code)
     pubsub = r.pubsub()
     await pubsub.subscribe(store.guide_channel(code), store.ctl_channel(code))  # ctl: 다른 기기에서 종료해도 알 수 있게
-    stt = make_stt(lambda text: pipeline.handle(code, text), pipeline.hints)
+    # 확정 문장은 순서대로 따로 처리 → 번역이 늦어도 해설사 소켓의 받기·ping 이 막히지 않음
+    lines: asyncio.Queue[str] = asyncio.Queue(maxsize=100)
+
+    async def submit(text: str) -> None:
+        try:
+            lines.put_nowait(text)
+        except asyncio.QueueFull:
+            log.warning('자막 대기 문장이 100개를 넘어 버림 %s', code)
+
+    async def worker():
+        while True:
+            text = await lines.get()
+            try:
+                await pipeline.handle(code, text)
+            except Exception:
+                log.exception('자막 처리 실패 %s', code)
+
+    stt = make_stt(submit, pipeline.hints)
     ended = False
     try:
         await sock.send(await store.presence(r, code))
@@ -181,14 +225,14 @@ async def guide(ws: WebSocket, code: str, token: str = ''):
                 elif msg.get('type') == 'ping':
                     await sock.send({'type': 'pong'})
                 elif msg.get('type') == 'text' and flag('ALLOW_TEXT_INPUT'):  # 개발용: STT 없이 문장을 직접 넣음
-                    await pipeline.handle(code, str(msg.get('textKo') or ''))
+                    await submit(str(msg.get('textKo') or ''))
 
         async def to_guide():
             nonlocal ended
             await forward(sock, pubsub, stop_on_end=True)
             ended = True
 
-        await run_until_first(from_guide(), to_guide())
+        await run_until_first(from_guide(), to_guide(), worker())
     finally:
         async def cleanup():
             await stt.close()

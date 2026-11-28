@@ -346,7 +346,10 @@ class AwsTranslator:
     def __init__(self, client=None):
         if client is None:
             import boto3
-            client = boto3.client('translate', region_name=env('AWS_REGION', 'ap-northeast-2'))
+            from botocore.config import Config
+            client = boto3.client('translate', region_name=env('AWS_REGION', 'ap-northeast-2'),
+                                  config=Config(connect_timeout=2, read_timeout=4,
+                                                retries={'max_attempts': 2, 'mode': 'standard'}))
         self.client = client
         names = [t.strip() for t in env('TRANSLATE_TERMINOLOGY').split(',') if t.strip()]
         if len(names) > 1:

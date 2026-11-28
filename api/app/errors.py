@@ -1,6 +1,9 @@
 """에러는 모두 {"error": "..."} 한 모양 (deploy/API.md · API 명세서 1.3)"""
 import logging
 
+import psycopg
+from psycopg_pool import PoolTimeout
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -37,6 +40,12 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         return error(exc.status_code, '없는 경로' if exc.status_code == 404 else str(exc.detail))
+
+    @app.exception_handler(psycopg.OperationalError)
+    @app.exception_handler(PoolTimeout)
+    async def db_unavailable(request: Request, exc: Exception):
+        log.warning('DB 연결 실패: %s %s %r', request.method, request.url.path, exc)
+        return error(503, '서버를 준비 중입니다')
 
     @app.exception_handler(Exception)
     async def server_error(request: Request, exc: Exception):
