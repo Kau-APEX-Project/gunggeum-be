@@ -6,7 +6,7 @@
 |---|---|
 | 저장소 | `Kau-APEX-Project/gunggeum-ai-llm-gps` |
 | 경로 | `server/` (+ `db/` → 이 리포의 `db/`) |
-| 커밋 | `c3ed4d2dcfdad6f7d53063422f54e08ec710ac2a` (2026-11-22, PR #9 머지 커밋. PR #5 머지 커밋 `5f3c359` 이후 바뀐 파일은 `server/ask.py`·`server/course.py`·`server/test_context.py`) |
+| 커밋 | `a9e43d369e262d5aaf9124df2bf2a24de8827246` (2026-11-28, PR #12 머지 커밋: 답변 시간 줄이기. `c3ed4d2` 이후 바뀐 파일은 `server/ask.py`·`server/course.py`·`server/test_context.py`·`API.md`) |
 | 이전 | `Kau-APEX-Project/gunggeum` `deploy/server/` `0c7d687` (2026-10-23) |
 | 담당 | 박윤서 (로직), 김병진 (HTTP 서버) |
 
