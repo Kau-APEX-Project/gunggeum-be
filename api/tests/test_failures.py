@@ -177,10 +177,9 @@ def test_guide_disconnect_flushes_last_stt_sentence(client, monkeypatch):
         w.receive_json()
         with client.websocket_connect(f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}") as g:
             g.receive_json()
-        got = []
-        while (m := w.receive_json()) != {'type': 'mic', 'on': False}:
-            got.append(m)
-    assert [(m['type'], m['text']) for m in got] == [('subtitle', '마지막 문장입니다.')]
+        got = [w.receive_json(), w.receive_json()]  # 마이크 꺼짐은 끊긴 직후, 남은 문장은 그 뒤
+    assert got[0] == {'type': 'mic', 'on': False}
+    assert (got[1]['type'], got[1]['text']) == ('subtitle', '마지막 문장입니다.')
 
 
 def test_guide_disconnect_finishes_sentence_in_progress(client, monkeypatch):
@@ -198,11 +197,9 @@ def test_guide_disconnect_finishes_sentence_in_progress(client, monkeypatch):
             g.send_json({'type': 'text', 'textKo': '둘째 문장'})
             g.send_json({'type': 'ping'})
             receive_until(g, 'pong')  # 두 문장이 대기열에 들어간 뒤 끊음
-        seqs = []
-        while (m := w.receive_json()) != {'type': 'mic', 'on': False}:
-            if m['type'] == 'subtitle':
-                seqs.append(m['seq'])
-    assert seqs == [1, 2]
+        got = [w.receive_json() for _ in range(3)]
+    assert {'type': 'mic', 'on': False} in got
+    assert [m['seq'] for m in got if m['type'] == 'subtitle'] == [1, 2]
 
 
 def test_redis_error_during_listen_closes_1013(client, monkeypatch):
@@ -234,3 +231,36 @@ def test_redis_error_during_guide_closes_1013(client, monkeypatch):
             for _ in range(5):
                 g.receive_json()
     assert e.value.code == 1013
+
+
+def test_guide_reconnect_keeps_new_mic_on(client, monkeypatch):
+    """끊긴 연결의 남은 문장 처리가 늦게 끝나도, 다시 연결한 해설사가 켠 마이크를 끄지 않음 (PR #34 리뷰 3)"""
+    import time
+    monkeypatch.setenv('TRANSLATE_TIMEOUT', '5')
+    pipeline = client.app.state.pipeline
+    monkeypatch.setattr(pipeline, 'down_until', {})
+    monkeypatch.setattr(pipeline, 'translator', BrokenTranslator(delay=1.5, fail=False))
+    s = create(client)
+    url = f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}"
+    with client.websocket_connect(f"/ws/sessions/{s['code']}/listen?lang=en") as w:
+        w.receive_json()
+        with client.websocket_connect(url) as g:
+            g.receive_json()
+            g.send_json({'type': 'mic', 'on': True})
+            g.send_json({'type': 'text', 'textKo': '첫 문장'})
+            g.send_json({'type': 'text', 'textKo': '둘째 문장'})
+            g.send_json({'type': 'ping'})
+            receive_until(g, 'pong')
+        time.sleep(1.0)  # FE backoff(1)
+        with client.websocket_connect(url) as g2:
+            g2.receive_json()
+            g2.send_json({'type': 'mic', 'on': True})
+            g2.send_json({'type': 'ping'})
+            receive_until(g2, 'pong')
+            seqs = []
+            while len(seqs) < 2:  # 이전 연결의 남은 두 문장이 다 나갈 때까지
+                m = w.receive_json()
+                if m['type'] == 'subtitle':
+                    seqs.append(m['seq'])
+            assert seqs == [1, 2]
+            assert client.get(f"/api/sessions/{s['code']}").json()['micOn'] is True

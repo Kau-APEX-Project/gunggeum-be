@@ -239,7 +239,8 @@ async def _guide(ws: WebSocket, code: str, token: str):
 
         await run_until_first(from_guide(), to_guide())
     finally:
-        async def cleanup():
+        async def flush():
+            """남은 문장 처리. 해설사가 다시 연결해 켠 마이크를 이 정리가 끄지 않도록 마이크 끄기 뒤에 함"""
             try:
                 await stt.close()  # Transcribe 는 남은 확정 문장을 submit 으로 넘김
             finally:
@@ -248,9 +249,14 @@ async def _guide(ws: WebSocket, code: str, token: str):
                     await asyncio.wait_for(lines_task, float(env('GUIDE_FLUSH_TIMEOUT', '30')))
                 except asyncio.TimeoutError:
                     log.warning('해설사 종료 뒤 남은 자막 처리가 늦어 멈춤 %s', code)
-            latest = await fetch(pool, code)
-            if latest and latest['status'] != 'ended':
-                await store.set_mic(r, code, False)  # 해설사가 끊기면 관람객 화면에 S-04 (마이크 꺼짐)
+
+        async def cleanup():
+            try:
+                latest = await fetch(pool, code)
+                if latest and latest['status'] != 'ended':
+                    await store.set_mic(r, code, False)  # 해설사가 끊기면 관람객 화면에 S-04 (마이크 꺼짐). 끊긴 직후에 바로
+            finally:
+                await flush()  # Redis·DB 오류가 나도 남은 문장은 처리
             await pubsub.unsubscribe()
             await pubsub.aclose()
             if ended:
