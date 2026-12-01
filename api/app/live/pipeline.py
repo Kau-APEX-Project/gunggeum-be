@@ -13,9 +13,10 @@ from app import store
 from app.core import use_vendor
 from app.live import postcorrect
 from app.live.hints import Hints
+from app.live.luna_correct import luna_correct
 from app.live.stt import needs_postcorrect
 from app.live.translate import make_translator
-from app.settings import iso, now
+from app.settings import env, iso, now
 
 log = logging.getLogger('gunggeum.live')
 LANG_NAMES = {'en': 'English', 'th': 'ภาษาไทย', 'ko': '한국어'}  # cards.link_names 가 받는 언어 이름
@@ -64,7 +65,12 @@ class Pipeline:
 
     async def handle(self, code: str, text_ko: str) -> None:
         r = self.r
-        text_ko = correct(text_ko.strip(), self.hints.terms(await store.location(r, code)))
+        terms = self.hints.terms(await store.location(r, code))
+        text_ko = correct(text_ko.strip(), terms)
+        # 서버 교정 뒤 GPT-6 Luna 로 한 번 더 (이슈 #37). 측정을 Transcribe 결과로 했으므로 서버 교정이 켜지는 조건과 같게.
+        # 실패·3초 초과면 서버 교정 문장 그대로. STT_LUNA=0 이면 끔
+        if text_ko and needs_postcorrect() and env('STT_LUNA', '1') != '0':
+            text_ko = await luna_correct(text_ko, terms)
         if not text_ko:
             return
         seq, ts = await store.next_seq(r, code), iso(now())
