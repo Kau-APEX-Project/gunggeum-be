@@ -35,7 +35,8 @@ def client(pg_url, monkeypatch):
     from app.live.pipeline import Linker
 
     for k, v in {'DATABASE_URL': pg_url, 'TRANSLATE_PROVIDER': 'echo', 'STT_PROVIDER': 'none',
-                 'ALLOW_TEXT_INPUT': '1', 'PUBLIC_BASE_URL': 'https://example.test'}.items():
+                 'ALLOW_TEXT_INPUT': '1', 'PUBLIC_BASE_URL': 'https://example.test',
+                 'STT_LUNA': '0'}.items():  # 시험 중 실제 GPT-6 Luna 호출 막음 (켜는 시험은 직접 켬)
         monkeypatch.setenv(k, v)
     monkeypatch.delenv('GUIDE_ACCESS_CODE', raising=False)
     with psycopg.connect(pg_url, autocommit=True) as c:

@@ -137,6 +137,7 @@ def _fake_luna(monkeypatch):
 def test_pipeline_uses_luna_after_server_correction(client, monkeypatch):
     calls = _fake_luna(monkeypatch)
     monkeypatch.setenv('STT_POSTCORRECT', '1')
+    monkeypatch.setenv('STT_LUNA', '1')
     m = _guide_text(client, HEARD)
     assert m['type'] == 'transcript' and m['textKo'] == '임진왜란에 소실됐다가 다시 지었습니다'
     assert len(calls) == 1
@@ -145,6 +146,7 @@ def test_pipeline_uses_luna_after_server_correction(client, monkeypatch):
 def test_pipeline_skips_luna_when_server_correction_off(client, monkeypatch):
     calls = _fake_luna(monkeypatch)
     monkeypatch.setenv('STT_POSTCORRECT', '0')
+    monkeypatch.setenv('STT_LUNA', '1')
     assert _guide_text(client, HEARD)['textKo'] == HEARD
     assert calls == []
 
@@ -155,3 +157,13 @@ def test_pipeline_luna_switch_off(client, monkeypatch):
     monkeypatch.setenv('STT_LUNA', '0')
     assert _guide_text(client, HEARD)['textKo'] == HEARD
     assert calls == []
+
+
+def test_tests_never_call_real_luna(client, monkeypatch):
+    """client 픽스처는 STT_LUNA=0 → 서버 교정이 켜져도 실제 Luna 를 부르지 않음 (PR #39 리뷰)"""
+    def boom():
+        raise AssertionError('실제 OpenAI 클라이언트를 만들려 함')
+    monkeypatch.setattr(lc, 'make_client', boom)
+    monkeypatch.setattr(lc, '_client', None)
+    monkeypatch.setenv('STT_POSTCORRECT', '1')
+    assert _guide_text(client, HEARD)['textKo'] == HEARD
