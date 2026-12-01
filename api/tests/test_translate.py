@@ -307,7 +307,10 @@ def test_substitute_keeps_layout():
     ('태풍 북상에 대비해 통제합니다.', True, '태풍 북상에 대비해 통제합니다.'),       # 동사
     ('오후 2시로 조정됩니다.', True, '오후 2시로 조정됩니다.'),
     ('폭염 대비 안내', True, '폭염 대비 안내'),                                    # 일반 낱말
-    ('조정에서 조회를 열었다', True, f'{W("Jojeong")}에서 조회를 열었다'),          # 장소로 쓰인 조정은 감쌈
+    ('조정에서 조회를 열었다', True, '조정에서 조회를 열었다'),                    # 앞에 이름 없는 조정은 일반 낱말로 봄 (규칙의 한계, 이슈 #31)
+    ('관람 시간 조정 안내', True, '관람 시간 조정 안내'),
+    ('근정전앞 조정에서는', True, f'{W("Geunjeongjeon")}앞 {W("Jojeong")}에서는'),   # 앞 어절에 다른 용어 → 장소로 감쌈
+    ('근정전\n조정 안내', True, f'{W("Geunjeongjeon")}\n조정 안내'),                # 줄이 바뀌면 앞 어절로 안 봄
     ('오후 2시로 조정됩니다.', False, f'오후 2시로 {W("Jojeong")}됩니다.'),         # 자막은 그대로
     ('왕이 승하했습니다', False, f'왕이 {W("Seungha")}했습니다'),                  # 자막: 동사로 쓰여도 감쌈 (승하 → won 방지)
 ])
@@ -403,7 +406,7 @@ def notranslate(monkeypatch):
 def test_years_protected_in_subtitles(notranslate):
     c = Recorder('ถูกกำหนดเป็นสมบัติใน<span translate="no">1985</span>')
     out = run(AwsTranslator(c).translate('1985년에 보물로 지정됐습니다.', 'th'))
-    assert c.sent == ['<span translate="no">1985</span>년에 보물로 지정됐습니다.']
+    assert c.sent == ['<span translate="no">1985</span>년에 <span translate="no">Bomul</span>로 지정됐습니다.']  # 보물도 용어 (이슈 #31)
     assert out == 'ถูกกำหนดเป็นสมบัติในปี 1985'
 
 
@@ -461,8 +464,8 @@ def test_term_in_paren_after_term_uses_name_only(ko, lang, out):
 def test_notice_plain_words_loaded_from_csv(tmp_path):
     from app.live.translate import _load_plain_words, DEFAULT_NOTICE_PLAIN, NOTICE_PLAIN_FALLBACK
     words = _load_plain_words(str(DEFAULT_NOTICE_PLAIN))
-    assert {'대비', '부재', '조회', '동반', '정전', '가산'} <= words
-    assert '조정' not in words  # '조정됩니다' 는 동사 규칙이 처리, '근정전앞 조정에서는' 은 장소
+    assert {'대비', '부재', '조회', '동반', '정전', '가산', '보물', '국보', '복원', '조정'} <= words
+    assert len(words) == 14  # '근정전앞 조정에서는' 처럼 앞 어절이 용어면 wrap_terms 가 감쌈 (이슈 #31)
     path = tmp_path / 'p.csv'
     path.write_text('ko,공지에서 쓰이는 뜻\n권역,"구역, 지역"\n,\n', encoding='utf-8')
     assert _load_plain_words(str(path)) == {'권역'}
