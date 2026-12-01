@@ -103,7 +103,7 @@
 
 ### 2.1 `POST /api/ask` — 질문하기 (구현)
 
-화면: T-41 Chat answer, T-42 No-evidence, T-43 Chat route, T-44 Nearby amenities · 소요 3~10초
+화면: T-41 Chat answer, T-42 No-evidence, T-43 Chat route, T-44 Nearby amenities · 소요 2~9초 (길 찾기 약 2~4초)
 
 질문 하나를 받아 답변과, 필요하면 폰이 할 일(`action`)을 돌려줍니다. 대화 기록은 없고 질문마다 독립입니다.
 
@@ -280,7 +280,7 @@ GET /api/card?id=b-160
 
 ### 4.1 `POST /api/course` — 코스 만들기 (구현)
 
-화면: T-14 Route input → T-15 Route result · 소요 10~20초
+화면: T-14 Route input → T-15 Route result · 소요 6~15초
 
 **요청**
 
@@ -626,12 +626,12 @@ sequenceDiagram
 | T-11 Building list | S3 `visit/data/pois.json` |  |
 | T-12 Building detail | CDN 해설 파일, `route.mjs routeTo` |  |
 | T-13 Arrival toast | `judge.mjs` `audio` 이벤트 |  |
-| T-14, T-15 | `POST /api/course` | 10~20초 로딩 |
+| T-14, T-15 | `POST /api/course` | 6~15초 로딩 |
 | T-16 Navigation | `route.mjs fitCourse`, `nextStop`, `judge.mjs` `stamp` |  |
 | T-30 Lobby | `GET /api/tours/today` |  |
 | T-31 Live subtitles | `GET /api/sessions/{code}`, WS `listen` |  |
 | T-32 Session ended | `GET /api/sessions/{code}/summary` |  |
-| T-41 / T-42 | `POST /api/ask` (`action: null`) | 3~10초 로딩 |
+| T-41 / T-42 | `POST /api/ask` (`action: null`) | 2~9초 로딩 |
 | T-43 Chat route | `POST /api/ask` → `route.mjs routeTo` |  |
 | T-44 Amenities | `POST /api/ask` → `route.mjs nearestAmenities` |  |
 | T-50 Notices | `GET /api/notices` |  |
