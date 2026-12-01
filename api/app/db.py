@@ -90,7 +90,9 @@ _ready: "weakref.WeakSet[AsyncConnectionPool]" = weakref.WeakSet()
 
 
 def make_pool() -> AsyncConnectionPool:
-    return AsyncConnectionPool(os.environ['DATABASE_URL'], min_size=1, max_size=5, open=False, timeout=10,
+    # timeout: 빈 연결을 기다리는 최대 초. DB 가 내려가면 이 시간 뒤 503 (부하 시험 동시 100 에서 대기 p95 0.2초)
+    return AsyncConnectionPool(os.environ['DATABASE_URL'], min_size=1, max_size=5, open=False,
+                               timeout=float(os.environ.get('DB_POOL_TIMEOUT', '3')),
                                kwargs={'autocommit': True, 'row_factory': dict_row})
 
 

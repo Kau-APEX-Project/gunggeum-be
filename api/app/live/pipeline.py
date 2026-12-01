@@ -2,10 +2,13 @@
 
   후처리 사전(위치별, 약한 엔진만) → 순번(seq) → 해설사에게 인식 문장 미리보기(transcript)
   → 참여 언어마다 번역(언어 수만큼, 사람 수 아님) → 카드 링크 → Redis 채널로 발행
+번역이 TRANSLATE_TIMEOUT 초 안에 안 오거나 실패하면 그 언어에는 한국어 원문을 보냄(lang: "ko", 공지와 같은 규칙).
+실패한 언어는 TRANSLATE_RETRY_AFTER 초 동안 번역을 부르지 않고 바로 한국어로 보냄 (번역 장애 중 자막이 밀리지 않게).
 카드 링크·카드 id 는 팀 로직 cards.link_names 를 그대로 씀 (답변과 같은 [이름](card:id) 형식)."""
 import asyncio
 import logging
 import re
+import time
 
 import psycopg
 
@@ -62,6 +65,20 @@ class Linker:
 class Pipeline:
     def __init__(self, pool, r, translator, linker, hints: Hints):
         self.pool, self.r, self.translator, self.linker, self.hints = pool, r, translator, linker, hints
+        self.down_until: dict[str, float] = {}  # 언어 → 번역을 다시 시도할 시각 (time.monotonic)
+
+    async def translated(self, text_ko: str, lang: str) -> str | None:
+        """번역문. 시간 초과·실패·잠시 건너뛰는 중이면 None"""
+        if time.monotonic() < self.down_until.get(lang, 0):
+            return None
+        try:
+            out = await asyncio.wait_for(self.translator.translate(text_ko, lang), float(env('TRANSLATE_TIMEOUT', '5')))
+        except Exception as e:
+            self.down_until[lang] = time.monotonic() + float(env('TRANSLATE_RETRY_AFTER', '30'))
+            log.warning('번역 실패 lang=%s → 한국어 원문으로 보냄: %r', lang, e)
+            return None
+        self.down_until.pop(lang, None)
+        return out
 
     async def handle(self, code: str, text_ko: str) -> None:
         r = self.r
@@ -79,10 +96,11 @@ class Pipeline:
         await store.count_cards(r, code, card_ids(linked_ko))  # T-32 언급 카드 (언어와 무관하게 한국어 기준)
 
         async def one(lang: str) -> None:
-            text = linked_ko if lang == 'ko' else await self.linker.link(await self.translator.translate(text_ko, lang), lang)
+            out = None if lang == 'ko' else await self.translated(text_ko, lang)
+            text, shown = (linked_ko, 'ko') if out is None else (await self.linker.link(out, lang), lang)
             await store.publish(r, store.sub_channel(code, lang), {
                 'type': 'subtitle', 'seq': seq, 'timestamp': ts, 'textKo': text_ko, 'text': text,
-                'lang': lang, 'cardIds': card_ids(text)})
+                'lang': shown, 'cardIds': card_ids(text)})
 
         langs = sorted(await store.listener_langs(r, code))
         results = await asyncio.gather(*(one(x) for x in langs), return_exceptions=True)

@@ -3,11 +3,11 @@
   POST /api/ask      질문 · 길 묻기 · 근처 편의시설 · 코스 요청 (후속 질문 history, 지금 위치 here, 코스 출발 nearest)
   GET  /api/card     카드 한 장
   POST /api/course   테마 코스 (nearest 권역에서 출발)
-  GET  /api/health   배포 확인 (DB·LLM 안 부름)
+  GET  /api/health   배포 확인 (DB·LLM 안 부름). ?deep=1 이면 DB 까지 확인 (안 되면 503)
 """
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -57,8 +57,12 @@ class CourseIn(BaseModel):
 
 
 @router.get('/health')
-def health():
-    return {'status': 'ok', 'version': env('GIT_SHA', 'dev')}
+async def health(request: Request, deep: bool = False):
+    if not deep:
+        return {'status': 'ok', 'version': env('GIT_SHA', 'dev')}
+    async with request.app.state.pool.connection() as c:  # 안 되면 errors.py 가 503 (DB_POOL_TIMEOUT 안에)
+        await c.execute('select 1')
+    return {'status': 'ok', 'version': env('GIT_SHA', 'dev'), 'db': 'ok'}
 
 
 @router.post('/ask')
