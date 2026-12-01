@@ -153,3 +153,84 @@ def test_redis_down_closes_listener_with_1013(client, monkeypatch):
         with client.websocket_connect(f"/ws/sessions/{s['code']}/listen?lang=en") as w:
             w.receive_json()
     assert e.value.code == 1013
+
+
+def test_guide_disconnect_flushes_last_stt_sentence(client, monkeypatch):
+    """해설사가 끊길 때 STT 가 close() 에서 내보낸 마지막 문장도 자막으로 나감 (PR #34 리뷰 1)"""
+    import app.live.routes as routes
+
+    class FlushSTT:
+        utterance = False
+
+        def __init__(self, on_final, hints):
+            self.on_final = on_final
+
+        async def feed(self, chunk, location):
+            pass
+
+        async def close(self):
+            await self.on_final('마지막 문장입니다.')
+
+    monkeypatch.setattr(routes, 'make_stt', FlushSTT)
+    s = create(client)
+    with client.websocket_connect(f"/ws/sessions/{s['code']}/listen?lang=ko") as w:
+        w.receive_json()
+        with client.websocket_connect(f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}") as g:
+            g.receive_json()
+        got = []
+        while (m := w.receive_json()) != {'type': 'mic', 'on': False}:
+            got.append(m)
+    assert [(m['type'], m['text']) for m in got] == [('subtitle', '마지막 문장입니다.')]
+
+
+def test_guide_disconnect_finishes_sentence_in_progress(client, monkeypatch):
+    """끊기는 순간 번역 중이던 문장도 버리지 않음"""
+    monkeypatch.setenv('TRANSLATE_TIMEOUT', '5')
+    pipeline = client.app.state.pipeline
+    monkeypatch.setattr(pipeline, 'down_until', {})
+    monkeypatch.setattr(pipeline, 'translator', BrokenTranslator(delay=0.5, fail=False))
+    s = create(client)
+    with client.websocket_connect(f"/ws/sessions/{s['code']}/listen?lang=en") as w:
+        w.receive_json()
+        with client.websocket_connect(f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}") as g:
+            g.receive_json()
+            g.send_json({'type': 'text', 'textKo': '첫 문장'})
+            g.send_json({'type': 'text', 'textKo': '둘째 문장'})
+            g.send_json({'type': 'ping'})
+            receive_until(g, 'pong')  # 두 문장이 대기열에 들어간 뒤 끊음
+        seqs = []
+        while (m := w.receive_json()) != {'type': 'mic', 'on': False}:
+            if m['type'] == 'subtitle':
+                seqs.append(m['seq'])
+    assert seqs == [1, 2]
+
+
+def test_redis_error_during_listen_closes_1013(client, monkeypatch):
+    """세션 도중(구독 중) Redis 오류 → 관람객 소켓 1013 (PR #34 리뷰 2)"""
+    import app.live.routes as routes
+
+    async def broken_forward(*a, **k):
+        await asyncio.sleep(0.1)
+        raise_redis()
+
+    monkeypatch.setattr(routes, 'forward', broken_forward)
+    s = create(client)
+    with pytest.raises(WebSocketDisconnect) as e:
+        with client.websocket_connect(f"/ws/sessions/{s['code']}/listen?lang=en") as w:
+            for _ in range(5):
+                w.receive_json()
+    assert e.value.code == 1013
+
+
+def test_redis_error_during_guide_closes_1013(client, monkeypatch):
+    """세션 도중 해설사 메시지 처리에서 Redis 오류 → 해설사 소켓 1013"""
+    from app import store
+    s = create(client)
+    with pytest.raises(WebSocketDisconnect) as e:
+        with client.websocket_connect(f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}") as g:
+            g.receive_json()
+            monkeypatch.setattr(store, 'set_location', raise_redis)
+            g.send_json({'type': 'location', 'poiId': 'place:p-1'})
+            for _ in range(5):
+                g.receive_json()
+    assert e.value.code == 1013

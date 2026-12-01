@@ -26,7 +26,7 @@ from app import store
 from app.db import ensure_schema
 from app.live.stt import make_stt
 from app.routes.sessions import fetch, mark_live, token_ok
-from app.settings import LANGS, flag
+from app.settings import LANGS, env, flag
 
 log = logging.getLogger('gunggeum.live')
 router = APIRouter()
@@ -72,6 +72,7 @@ async def inbox(ws: WebSocket):
 
 
 async def run_until_first(*coros) -> None:
+    """하나가 끝나면 나머지를 취소. 작업 중 Redis 오류로 끝난 것이 있으면 다시 올림 → listen·guide 가 1013 으로 닫음"""
     tasks = [asyncio.ensure_future(c) for c in coros]
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -81,6 +82,9 @@ async def run_until_first(*coros) -> None:
         for t in tasks:
             with suppress(BaseException):
                 await t
+    for t in tasks:
+        if not t.cancelled() and isinstance(t.exception(), RedisError):
+            raise t.exception()
 
 
 async def finish(coro) -> None:
@@ -194,8 +198,7 @@ async def _guide(ws: WebSocket, code: str, token: str):
             log.warning('자막 대기 문장이 100개를 넘어 버림 %s', code)
 
     async def worker():
-        while True:
-            text = await lines.get()
+        while (text := await lines.get()) is not None:  # None: 해설사 연결이 끝남 → 남은 문장까지 처리하고 멈춤
             try:
                 await pipeline.handle(code, text)
             except Exception:
@@ -203,6 +206,8 @@ async def _guide(ws: WebSocket, code: str, token: str):
 
     stt = make_stt(submit, pipeline.hints)
     ended = False
+    # 대기열 처리는 소켓 작업과 따로 둠 → 해설사가 끊겨도 처리 중이던 문장과 STT 마지막 문장이 자막으로 나감
+    lines_task = asyncio.create_task(worker())
     try:
         await sock.send(await store.presence(r, code))
 
@@ -232,10 +237,17 @@ async def _guide(ws: WebSocket, code: str, token: str):
             await forward(sock, pubsub, stop_on_end=True)
             ended = True
 
-        await run_until_first(from_guide(), to_guide(), worker())
+        await run_until_first(from_guide(), to_guide())
     finally:
         async def cleanup():
-            await stt.close()
+            try:
+                await stt.close()  # Transcribe 는 남은 확정 문장을 submit 으로 넘김
+            finally:
+                await lines.put(None)
+                try:
+                    await asyncio.wait_for(lines_task, float(env('GUIDE_FLUSH_TIMEOUT', '30')))
+                except asyncio.TimeoutError:
+                    log.warning('해설사 종료 뒤 남은 자막 처리가 늦어 멈춤 %s', code)
             latest = await fetch(pool, code)
             if latest and latest['status'] != 'ended':
                 await store.set_mic(r, code, False)  # 해설사가 끊기면 관람객 화면에 S-04 (마이크 꺼짐)
