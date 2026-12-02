@@ -11,6 +11,7 @@ STT_PROVIDER
 """
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 from app.live.hints import Hints
@@ -72,6 +73,29 @@ class WhisperHttpSTT:
         await self.client.aclose()
 
 
+def calm_crt_polling() -> None:
+    """amazon-transcribe 0.6.2 의 오디오 입력 스트림은 보낼 오디오가 없으면 BlockingIOError 를 바로 내고,
+    awscrt 가 이를 쉬지 않고 다시 읽어 CRT 스레드 하나가 CPU 를 100% 씀 (스트림이 열려 있는 동안 내내, #42).
+    비었을 때만 그 CRT 스레드를 잠깐 재움. 오디오 조각은 0.1초마다 오므로 지연은 거의 없음 (실측 p95 0.14 → 0.17초)."""
+    from amazon_transcribe.structures import BufferableByteStream
+    if getattr(BufferableByteStream, '_calm', False):
+        return
+    idle = float(env('TRANSCRIBE_IDLE_POLL', '0.005'))
+    if idle <= 0:
+        return
+    read = BufferableByteStream.read
+
+    def calm_read(self, size=-1):
+        try:
+            return read(self, size)
+        except BlockingIOError:
+            time.sleep(idle)  # CRT 스레드에서 불림 (asyncio 루프가 아님), sleep 동안 GIL 을 놓음
+            raise
+
+    BufferableByteStream.read = calm_read
+    BufferableByteStream._calm = True
+
+
 class TranscribeSTT:
     """Amazon Transcribe 스트리밍. 해설사 연결 하나에 스트림 하나.
     위치별 어휘: TRANSCRIBE_VOCABULARY_PREFIX + poiId 이름으로 미리 만들어 둔 사용자 지정 어휘를 씀 → 위치가 바뀌면 스트림을 새로 엶.
@@ -80,6 +104,7 @@ class TranscribeSTT:
     utterance = False
 
     def __init__(self, on_final: OnFinal, hints: Hints):
+        calm_crt_polling()
         self.on_final, self.hints = on_final, hints
         self.stream = None
         self.reader: asyncio.Task | None = None

@@ -231,3 +231,29 @@ def test_shipped_hints_file_is_keyed_by_poi_id(monkeypatch):
     h = Hints.load()
     assert all(k.startswith('place:') for k in h.by_location)
     assert '경회루' in h.terms('place:gyeonghoeru-pavilion') and '근정전' in h.terms('place:geunjeongjeon-hall')
+
+
+def test_transcribe_input_stream_rests_when_empty():
+    # #42: 보낼 오디오가 없을 때 awscrt 가 쉬지 않고 다시 읽어 CPU 100% → 빈 읽기마다 잠깐 쉬게 함
+    import time
+
+    from amazon_transcribe.structures import BufferableByteStream
+
+    from app.live.stt import calm_crt_polling, TranscribeSTT
+    TranscribeSTT(lambda text: None, Hints({}))   # 처음 만들 때 적용됨
+    patched = BufferableByteStream.read
+    calm_crt_polling()
+    assert BufferableByteStream.read is patched     # 두 번 감싸지 않음
+
+    s = BufferableByteStream()
+    t = time.perf_counter()
+    with pytest.raises(BlockingIOError):            # 비었을 때: 쉬었다가 같은 신호를 냄 (awscrt 계약 그대로)
+        s.read(10)
+    assert time.perf_counter() - t >= 0.004
+    s.write(b'abcdef')
+    assert s.read(4) == b'abcd' and s.read() == b'ef'   # 오디오가 있으면 그대로
+    buf = bytearray(4)
+    s.write(b'xy')
+    assert s.readinto(buf) == 2 and bytes(buf[:2]) == b'xy'
+    s.end_stream()
+    assert s.read() == b''                          # 끝나면 빈 값 (쉬지 않음)
