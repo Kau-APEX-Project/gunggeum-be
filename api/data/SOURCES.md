@@ -2,7 +2,7 @@
 
 | 파일 | 원본 | 만드는 법 |
 |---|---|---|
-| `translate_terms.csv` | `Kau-APEX-Project/gunggeum-ai-stt` `gunggeum_stt/data/translate_terms.csv` (main 커밋 `d4b2da8`, 2026-11-23). 전각 71곳·용어 231개 카드 이름 ko→en·th 329개 + 일반 단어 24개(`translate_plain_words.csv`: 왕·임금 → the king, 왕비 → the queen, 경복궁 → Gyeongbokgung Palace, 광화문광장 → Gwanghwamun Square, 경복궁역 → Gyeongbokgung Station, 세종 → King Sejong 등. 태국어 표기 포함) = 353개. 원본 표기는 그 리포의 `경복궁_전각.xlsx`·`경복궁_용어.xlsx` | 원본 리포에서 `python -m gunggeum_stt.build_glossary` 로 만든 파일을 그대로 복사 (여기서 고치지 않음) |
+| `translate_terms.csv` | `Kau-APEX-Project/gunggeum-ai-stt` `gunggeum_stt/data/translate_terms.csv` (main 커밋 `611a1eb`, 2026-12-02). 전각 71곳·용어 231개 카드 이름 ko→en·th 329개 + 일반 단어 24개(`translate_plain_words.csv`: 왕·임금 → the king, 왕비 → the queen, 경복궁 → Gyeongbokgung Palace, 광화문광장 → Gwanghwamun Square, 경복궁역 → Gyeongbokgung Station, 세종 → King Sejong 등. 태국어 표기 포함) = 353개. 원본 표기는 그 리포의 `경복궁_전각.xlsx`·`경복궁_용어.xlsx` | 원본 리포에서 `python -m gunggeum_stt.build_glossary` 로 만든 파일을 그대로 복사 (여기서 고치지 않음) |
 | `notice_plain_words.csv` | 같은 리포 `gunggeum_stt/data/notice_plain_words.csv` (main 커밋 `d4b2da8`). 공지 번역에서 감싸지 않을 용어 10개 (ko, 공지에서 쓰이는 뜻) | 그대로 복사. 서버는 ko 열만 읽음 (`TRANSLATE_NOTICE_PLAIN_PATH`) |
 | `stt_hints.json` | 같은 리포 `gunggeum_stt/data/hints_by_location.json` (37개 해설 위치) + `Kau-APEX-Project/gunggeum-ai-llm-gps` `visit/data/pois.json` (커밋 `c092daa`, 71곳) | `python scripts/convert_stt_hints.py <hints_by_location.json> <pois.json>` |
 | `stt_hints.example.json` | 예시 2곳 (테스트·개발용) | 손으로 작성 |
