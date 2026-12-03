@@ -7,6 +7,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from app.live.luna_translate import luna_translate
 from app.settings import env
 
 log = logging.getLogger('gunggeum.translate')
@@ -388,6 +389,13 @@ class AwsTranslator:
         text, angled = hide_angles(korean_dates(text))
         out = await self._translate(text, lang, True)
         return show_angles(out) if angled else out
+
+    async def luna(self, text: str, lang: str) -> str | None:
+        """같은 용어 감싸기로 GPT-6 Luna 번역 (이슈 #44). 실패·2초 초과·다른 언어 글자 섞임·연도 바뀜이면 None.
+        TRANSLATE_TERM_MODE 와 상관없이 늘 감싸기(notranslate) 방식으로 보냄 (측정한 방식)"""
+        wrapped, marks = wrap_terms(text, lang, glossary())
+        out = await luna_translate(wrapped, lang)
+        return None if out is None else unwrap_terms(out, marks)
 
     async def _translate(self, text: str, lang: str, notice: bool) -> str:
         if self.mode == 'notranslate':

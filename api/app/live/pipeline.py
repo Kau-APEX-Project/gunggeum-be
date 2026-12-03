@@ -84,19 +84,36 @@ class Pipeline:
         r = self.r
         terms = self.hints.terms(await store.location(r, code))
         text_ko = correct(text_ko.strip(), terms)
-        # 서버 교정 뒤 GPT-6 Luna 로 한 번 더 (이슈 #37). 측정을 Transcribe 결과로 했으므로 서버 교정이 켜지는 조건과 같게.
-        # 실패·3초 초과면 서버 교정 문장 그대로. STT_LUNA=0 이면 끔
-        if text_ko and needs_postcorrect() and env('STT_LUNA', '1') != '0':
-            text_ko = await luna_correct(text_ko, terms)
         if not text_ko:
             return
+        # Luna 번역을 Luna 교정과 동시에 띄움 (이슈 #44). 이 언어 목록은 Luna 를 띄울 언어를 고르는 데만 씀
+        # (자막을 보낼 언어는 아래에서 지금처럼 다시 읽음 → 교정을 기다리는 동안 새로 들어온 언어도 받음)
+        luna = {}
+        if env('TRANSLATE_LUNA', '1') != '0' and hasattr(self.translator, 'luna'):
+            luna = {x: asyncio.create_task(self.translator.luna(text_ko, x))
+                    for x in await store.listener_langs(r, code) if x != 'ko'}
+        # 서버 교정 뒤 GPT-6 Luna 로 한 번 더 (이슈 #37). 측정을 Transcribe 결과로 했으므로 서버 교정이 켜지는 조건과 같게.
+        # 실패·3초 초과면 서버 교정 문장 그대로. STT_LUNA=0 이면 끔
+        if needs_postcorrect() and env('STT_LUNA', '1') != '0':
+            fixed = await luna_correct(text_ko, terms)
+            if fixed != text_ko:  # 교정이 문장을 바꿨으면 Luna 번역은 버리고 고친 문장을 Translate 로
+                for t in luna.values():
+                    t.cancel()
+                luna, text_ko = {}, fixed
         seq, ts = await store.next_seq(r, code), iso(now())
         await store.publish(r, store.guide_channel(code), {'type': 'transcript', 'seq': seq, 'textKo': text_ko})
         linked_ko = await self.linker.link(text_ko, 'ko')
         await store.count_cards(r, code, card_ids(linked_ko))  # T-32 언급 카드 (언어와 무관하게 한국어 기준)
 
         async def one(lang: str) -> None:
-            out = None if lang == 'ko' else await self.translated(text_ko, lang)
+            out = None
+            if lang in luna:
+                try:
+                    out = await luna[lang]
+                except Exception as e:  # 감싸기·되돌리기에서 난 오류도 지금처럼 Translate 로
+                    log.warning('Luna 번역 실패 lang=%s → Translate 로 번역: %r', lang, e)
+            if out is None and lang != 'ko':  # Luna 실패·2초 초과·나중에 들어온 언어 → 지금처럼 Translate
+                out = await self.translated(text_ko, lang)
             text, shown = (linked_ko, 'ko') if out is None else (await self.linker.link(out, lang), lang)
             await store.publish(r, store.sub_channel(code, lang), {
                 'type': 'subtitle', 'seq': seq, 'timestamp': ts, 'textKo': text_ko, 'text': text,
@@ -104,6 +121,8 @@ class Pipeline:
 
         langs = sorted(await store.listener_langs(r, code))
         results = await asyncio.gather(*(one(x) for x in langs), return_exceptions=True)
+        for t in luna.values():  # 그사이 듣는 사람이 나간 언어의 Luna 작업 정리
+            t.cancel()
         for lang, res in zip(langs, results):
             if isinstance(res, Exception):  # 한 언어 번역이 실패해도 다른 언어는 나감 → 그 언어는 gap 으로 보임
                 log.error('자막 실패 %s seq=%s lang=%s: %r', code, seq, lang, res)
