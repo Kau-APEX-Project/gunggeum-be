@@ -125,9 +125,10 @@
 | `answer` | string | 답변 본문. 고유명사는 카드 링크 포함 (§2.2) |
 | `language` | string | 답변 언어 `ko` \| `en` \| `th` **[변경]** 코드로 통일 |
 | `action` | object \| null | 폰이 할 일. 일반 질문이면 `null` |
-| `action.type` | string | `route` \| `amenity` |
+| `action.type` | string | `route` \| `amenity` \| `course` **[추가]** |
 | `action.to` | string | `type=route`일 때 목적지 POI id (`pois.json`의 `id`, 예 `place:gyotaejeon`) |
 | `action.category` | string | `type=amenity`일 때 `restroom` \| `bench` \| `water` |
+| `action.course` | object | `type=course`일 때 코스. `/api/course` 응답의 `course`와 같은 모양 (§4.1). 앱은 답변에 "지도에서 이 코스 보기" 카드를 붙임 |
 
 **예시: 일반 질문 (T-41)**
 
@@ -169,6 +170,26 @@
 }
 ```
 
+**예시: 질문 칸의 코스 요청 [추가]** ("왕비에 대한 코스 만들어줘", "40분 코스 짜줘")
+
+```json
+{
+  "answer": "왕비의 생활 공간을 중심으로 코스를 짰습니다. [교태전](card:b-164) ...",
+  "language": "ko",
+  "action": {
+    "type": "course",
+    "course": {
+      "minutes": 60,
+      "start": "place:gwanghwamun-gate",
+      "stops": [
+        { "id": "place:gyotaejeon", "stayMin": 10 },
+        { "id": "nature:향원지", "stayMin": 3 }
+      ]
+    }
+  }
+}
+```
+
 > 예시의 카드 id·이름은 실제 DB 값입니다 (경회루 b-173, 교태전 b-164, 근정전 b-160, 월대 t-24).
 
 **서버 처리 순서** (팀 로직 `ask.reply` 확인)
@@ -179,6 +200,7 @@ flowchart LR
   L --> I{의도 분류 LLM}
   I -- 편의시설 --> A[category + 언어별 고정 문장] --> AA[action: amenity]
   I -- 길 묻기 --> R[목적지 문서 고정 + 2~3문장 소개] --> AR[action: route]
+  I -- 코스 요청 --> C["/api/course 와 같은 코스 짜기"] --> AC[action: course]
   I -- 일반 질문 --> T[외국어면 한국어로 번역]
   T --> S[벡터 검색 Titan + 키워드 검색 BM25]
   S --> P[LLM이 근거 문서 최대 8개 선택]
@@ -302,7 +324,8 @@ GET /api/card?id=b-160
 | `answer` | string | 코스를 이렇게 짠 이유 + 곳마다 볼 것. 카드 링크 포함, 시간·거리 숫자 없음 |
 | `language` | string | `ko` \| `en` \| `th` |
 | `course.minutes` | integer | 요청에서 읽은 가용 시간 (분) |
-| `course.stops[]` | array | 들를 곳 (LLM이 정한 순서) |
+| `course.start` | string | 출발 곳 POI id **[추가]** (보낸 위치가 없거나 모르는 id면 `place:gwanghwamun-gate`) |
+| `course.stops[]` | array | 들를 곳. 걷는 순서 **[변경]** LLM은 곳만 고르고 순서는 코드가 계산: 걷기 합이 가장 짧은 순서, 같으면 지나가는 길에 들르는 순서 |
 | `course.stops[].id` | string | **[확인됨]** 전각 = `pois.json`의 `id` (예 `place:gyotaejeon`), 자연 지점 = `nature:<이름>` (`servermap/data/places.geojson`의 `name`) |
 | `course.stops[].stayMin` | integer | 머무는 시간 (분) |
 
