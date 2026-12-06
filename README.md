@@ -100,7 +100,7 @@ cd api && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 http://localhost:8080/api/dev/live-tester 에서 세션 만들기 → 해설사·관람객 소켓 연결 → 위치·마이크·문장(또는 녹음) 보내기 → 자막·카드 확인까지 할 수 있습니다. 두 탭에서 열어 해설사와 관람객을 나눠도 됩니다.
 
 ### 운영자 도구 (해설 일정 · 공지)
-`/api/docs`의 `/api/admin/*` 항목에서 `authorization` 칸에 `Bearer <ADMIN_TOKEN>`을 넣고 실행하거나, 서버에서 명령으로 넣습니다.
+`/api/docs` 오른쪽 위 **Authorize** 버튼에 `ADMIN_TOKEN` 값(앞에 Bearer 없이)을 넣은 뒤 `/api/admin/*` 항목을 실행하거나, 서버에서 명령으로 넣습니다.
 ```bash
 docker compose exec api python -m app.cli tours add 2026-10-27 10:00 11:00 13:00 14:00 15:00 16:00
 ```

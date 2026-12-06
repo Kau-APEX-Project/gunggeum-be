@@ -21,6 +21,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 
 from app.deps import db
@@ -31,13 +32,17 @@ log = logging.getLogger('gunggeum.admin')
 TIME = re.compile(r'([01]\d|2[0-3]):[0-5]\d')
 
 
-def admin(authorization: str | None = Header(default=None),
+# Swagger(/api/docs) 오른쪽 위 Authorize 버튼으로 토큰을 넣게 함 (Authorization 을 일반 헤더 칸으로 두면 Swagger 가 보내지 않음)
+bearer = HTTPBearer(auto_error=False, scheme_name='ADMIN_TOKEN', description='관리자 토큰 (Bearer 없이 토큰 값만 입력)')
+
+
+def admin(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
           x_admin_name: str | None = Header(default=None, max_length=40)) -> str:
     """관리자 토큰 확인 → 입력자 이름(없으면 'admin')"""
     expected = env('ADMIN_TOKEN')
     if not expected:
         raise ApiError(403, '관리자 기능이 꺼져 있습니다')
-    token = authorization[7:] if authorization and authorization.startswith('Bearer ') else ''
+    token = creds.credentials if creds else ''
     if not hmac.compare_digest(token.encode(), expected.encode()):
         raise ApiError(401, '관리자 토큰이 필요합니다')
     return (x_admin_name or 'admin').strip() or 'admin'
