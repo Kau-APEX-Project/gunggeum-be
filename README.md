@@ -28,7 +28,7 @@ gunggeum-be/
    ├─ app/
    │  ├─ main.py          api 컨테이너 앱
    │  ├─ factory.py       앱 만들기 (REST / WS 선택)
-   │  ├─ routes/          content.py 질문·카드·코스 · sessions.py 세션 · ops.py 일정·공지·집계
+   │  ├─ routes/          content.py 질문·카드·코스 · sessions.py 세션 · ops.py 일정·공지·집계 · admin.py·stats.py 운영자
    │  ├─ live/            realtime 컨테이너: routes.py WS · pipeline.py 후처리→번역→카드 링크
    │  │                   · stt.py (whisper_http · transcribe · none) · hints.py 위치별 사전 · postcorrect.py · translate.py
    │  ├─ core.py          팀 로직(vendor) 연결
@@ -60,6 +60,7 @@ gunggeum-be/
 | WS | `/ws/sessions/{code}/listen?lang=en` | T-31 | `subtitle` · `gap` · `mic` · `session_ended` · `pong` |
 
 | GET · POST | `/api/admin/notice-drafts` | 운영자 | 자동 수집한 공지 초안 목록 · 번역 미리보기 · 승인 · 거절. 승인한 것만 공개 |
+| GET | `/api/admin/stats/visits`, `/api/admin/stats/sessions` | 운영자 | 익명 방문 집계(기간·장소·언어·사건별, `format=csv`) · 해설 세션 집계 조회. 합계 숫자만 |
 | POST · GET · DELETE | `/api/admin/notices`, `/api/admin/tours` | 운영자 | 공지·해설 일정 입력. `Authorization: Bearer <ADMIN_TOKEN>` (비우면 꺼짐) |
 | GET | `/api/dev/live-tester` | 개발용 | 라이브 투어 브라우저 테스트 페이지 (`DEV_TOOLS=1`일 때만) |
 
