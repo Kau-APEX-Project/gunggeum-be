@@ -94,6 +94,8 @@
 | POST | `/api/sessions/{code}/end` | G-03 | 구현 |
 | GET | `/api/sessions/{code}/summary` | T-32, G-04 | 구현 |
 | POST | `/api/stats/visits` | T-51 (익명 집계) | 구현 |
+| GET | `/api/admin/stats/visits` | 운영자 (집계 조회) **[추가]** | 구현 |
+| GET | `/api/admin/stats/sessions` | 운영자 (집계 조회) **[추가]** | 구현 |
 | WS | `/ws/sessions/{code}/guide` | G-03 | 구현 |
 | WS | `/ws/sessions/{code}/listen` | T-31 | 구현 |
 
@@ -464,6 +466,71 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 - 운영기관 리포트용. 필요 여부 자체는 팀 결정 **[확인 필요]**
 
 **응답:** 204 No Content
+
+모은 숫자는 운영자가 §6.4 로 꺼내 봅니다.
+
+### 6.4 운영자 집계 조회 **[추가]** (구현)
+
+화면 없음 (운영기관 리포트용, `/api/docs` 의 Authorize 버튼에 토큰을 넣거나 curl 로 호출). 다른 운영자 API 와 같이 `Authorization: Bearer <ADMIN_TOKEN>` 필요 (서버에 값이 없으면 403, 토큰 없음·틀림 401, 가이드 접근 코드로는 안 됨). 요청 제한은 `/api/admin/*` 와 같음 (§1.4).
+
+내보내는 것은 **합계 숫자뿐**입니다. 해설사 이름, 가이드 토큰, 세션 코드·제목, IP 는 응답에 없습니다. 원본 테이블(`visit_stat`)에도 사용자 식별자·좌표·시각이 없습니다.
+
+#### `GET /api/admin/stats/visits` — 방문 집계
+
+§6.3 으로 쌓인 날짜·장소·언어·사건별 합계를 기간으로 거르고, 원하는 기준으로 묶어 더합니다.
+
+**쿼리**
+
+| 이름 | 기본값 | 설명 |
+| --- | --- | --- |
+| `from` | `to` 포함 최근 30일의 첫날 | `YYYY-MM-DD` |
+| `to` | 오늘 (KST) | `YYYY-MM-DD`. 기간은 최대 366일, `from` > `to` 면 400 |
+| `poiId` | (전체) | 이 장소만 (`pois.json` id) |
+| `lang` | (전체) | `en` \| `th` \| `ko` |
+| `event` | (전체) | `audio` (해설 재생) \| `stamp` (스탬프) |
+| `by` | `poi` | 묶음 기준. `date` · `poi` · `lang` · `event` 를 쉼표로 (예 `date,lang`). 빈 값이면 `total` 만 |
+| `format` | `json` | `csv` 면 엑셀에서 바로 여는 CSV 파일 (`visits_YYYYMMDD-YYYYMMDD.csv`) |
+
+**응답 200** (`?by=poi,lang&event=stamp`)
+
+```json
+{
+  "from": "2026-11-07", "to": "2026-12-06",
+  "by": ["poiId", "lang"],
+  "filters": { "poiId": null, "lang": null, "event": "stamp" },
+  "total": { "all": 7, "audio": 0, "stamp": 7 },
+  "rows": [
+    { "poiId": "place:geunjeongjeon-hall", "lang": "en", "count": 5 },
+    { "poiId": "place:geunjeongjeon-hall", "lang": "th", "count": 2 }
+  ]
+}
+```
+
+- `rows` 의 키 순서는 항상 `date` · `poiId` · `lang` · `event` · `count`
+- 정렬: `date` 로 묶으면 날짜순(같은 날은 많은 순), 아니면 많은 순
+- 장소 이름은 넣지 않음 (`pois.json` 에서 id 로 찾음)
+
+#### `GET /api/admin/stats/sessions` — 라이브 해설 세션 집계
+
+쿼리: `from` · `to` (위와 같음). 세션 시작 날짜(KST) 기준.
+
+```json
+{
+  "from": "2026-11-07", "to": "2026-12-06",
+  "total": { "sessions": 3, "ended": 2, "peakListeners": 17, "languages": { "en": 13, "th": 4 } },
+  "days": [
+    { "date": "2026-12-05", "sessions": 1, "ended": 1, "peakListeners": 5, "languages": { "en": 5 } },
+    { "date": "2026-12-06", "sessions": 2, "ended": 1, "peakListeners": 12, "languages": { "en": 8, "th": 4 } }
+  ]
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `sessions` | 만든 세션 수 (진행 중 포함) |
+| `ended` | 끝난 세션 수 |
+| `peakListeners` | 세션별 최대 동시 청취자의 합. 세션이 끝날 때 기록되므로 진행 중 세션은 0 |
+| `languages` | 언어별 최대 동시 청취자의 합 (끝난 세션만) |
 
 ---
 

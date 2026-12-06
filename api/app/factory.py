@@ -31,8 +31,8 @@ def create_app(rest: bool = True, live: bool = False) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=['GET', 'POST', 'DELETE'],
                            allow_headers=['Content-Type', 'Authorization', 'X-Admin-Name'])
     if rest:
-        from app.routes import admin, content, dev, ops, sessions
-        for r in (content, sessions, ops, admin, dev):
+        from app.routes import admin, content, dev, ops, sessions, stats
+        for r in (content, sessions, ops, admin, stats, dev):
             app.include_router(r.router)
     if live:
         from app.live import routes as live_routes
