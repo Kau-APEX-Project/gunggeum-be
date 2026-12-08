@@ -24,6 +24,7 @@ from redis.exceptions import RedisError
 
 from app import store
 from app.db import ensure_schema
+from app.live.hub import Hub
 from app.live.stt import make_stt
 from app.routes.sessions import fetch, mark_live, token_ok
 from app.settings import LANGS, env, flag
@@ -45,14 +46,13 @@ class Socket:
             await self.ws.send_text(msg if isinstance(msg, str) else json.dumps(msg, ensure_ascii=False))
 
 
-async def forward(sock: Socket, pubsub, stop_on_end: bool) -> None:
-    """Redis 채널 → WebSocket. stop_on_end 면 session_ended 를 전한 뒤 끝냄"""
+async def forward(sock: Socket, inbox_q: asyncio.Queue, stop_on_end: bool) -> None:
+    """공용 Redis 구독(hub)에서 받은 메시지 → WebSocket. stop_on_end 면 session_ended 를 전한 뒤 끝냄.
+    구독 연결이 끊기거나 이 소켓이 못 따라오면 RedisError 계열 예외 → 1013"""
     while True:
-        m = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-        if m is None:
-            continue
-        await sock.send(m['data'])
-        if stop_on_end and json.loads(m['data']).get('type') == 'session_ended':
+        data = await Hub.get(inbox_q)
+        await sock.send(data)
+        if stop_on_end and json.loads(data).get('type') == 'session_ended':
             return
 
 
@@ -131,10 +131,14 @@ async def _listen(ws: WebSocket, code: str, lang: str):
         await sock.send({'type': 'session_ended'})
         return await ws.close(code=1000)
 
-    conn = uuid.uuid4().hex
-    pubsub = r.pubsub()
-    await pubsub.subscribe(store.sub_channel(code, lang), store.ctl_channel(code))
-    await store.add_listener(r, code, conn, lang)
+    conn, hub = uuid.uuid4().hex, ws.app.state.hub
+    channels = (store.sub_channel(code, lang), store.ctl_channel(code))
+    q = await hub.subscribe(*channels)
+    try:
+        await store.add_listener(r, code, conn, lang)
+    except BaseException:
+        await finish(hub.unsubscribe(q, *channels))
+        raise
     ended = False
     try:
         await sock.send({'type': 'mic', 'on': await store.mic_on(r, code)})
@@ -152,15 +156,16 @@ async def _listen(ws: WebSocket, code: str, lang: str):
 
         async def to_listener():
             nonlocal ended
-            await forward(sock, pubsub, stop_on_end=True)
+            await forward(sock, q, stop_on_end=True)
             ended = True
 
         await run_until_first(from_listener(), to_listener())
     finally:
         async def cleanup():
-            await store.remove_listener(r, code, conn)
-            await pubsub.unsubscribe()
-            await pubsub.aclose()
+            try:
+                await store.remove_listener(r, code, conn)
+            finally:
+                await hub.unsubscribe(q, *channels)
             if ended:
                 with suppress(Exception):
                     await ws.close(code=1000)
@@ -186,8 +191,8 @@ async def _guide(ws: WebSocket, code: str, token: str):
 
     sock, r, pipeline = Socket(ws), ws.app.state.redis, ws.app.state.pipeline
     await mark_live(pool, r, code)
-    pubsub = r.pubsub()
-    await pubsub.subscribe(store.guide_channel(code), store.ctl_channel(code))  # ctl: 다른 기기에서 종료해도 알 수 있게
+    hub, channels = ws.app.state.hub, (store.guide_channel(code), store.ctl_channel(code))  # ctl: 다른 기기에서 종료해도 알 수 있게
+    q = await hub.subscribe(*channels)  # 아래 try 의 cleanup 에서 해제
     # 확정 문장은 순서대로 따로 처리 → 번역이 늦어도 해설사 소켓의 받기·ping 이 막히지 않음
     lines: asyncio.Queue[str] = asyncio.Queue(maxsize=100)
 
@@ -234,7 +239,7 @@ async def _guide(ws: WebSocket, code: str, token: str):
 
         async def to_guide():
             nonlocal ended
-            await forward(sock, pubsub, stop_on_end=True)
+            await forward(sock, q, stop_on_end=True)
             ended = True
 
         await run_until_first(from_guide(), to_guide())
@@ -256,9 +261,10 @@ async def _guide(ws: WebSocket, code: str, token: str):
                 if latest and latest['status'] != 'ended':
                     await store.set_mic(r, code, False)  # 해설사가 끊기면 관람객 화면에 S-04 (마이크 꺼짐). 끊긴 직후에 바로
             finally:
-                await flush()  # Redis·DB 오류가 나도 남은 문장은 처리
-            await pubsub.unsubscribe()
-            await pubsub.aclose()
+                try:
+                    await flush()  # Redis·DB 오류가 나도 남은 문장은 처리
+                finally:
+                    await hub.unsubscribe(q, *channels)
             if ended:
                 with suppress(Exception):
                     await ws.close(code=1000)

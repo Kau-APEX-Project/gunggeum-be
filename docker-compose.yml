@@ -32,6 +32,8 @@ services:
     depends_on:
       - api
       - realtime
+    ulimits:
+      nofile: 65536   # nginx.conf 의 worker_rlimit_nofile 과 같게
     restart: unless-stopped
 
   api:   # REST: 질의응답 · 카드 · 코스 · 세션 · 일정 · 공지 · 집계
@@ -40,7 +42,12 @@ services:
 
   realtime:   # WebSocket: 실시간 통역 (해설사 음성 → 자막)
     <<: *app
-    command: ["uvicorn", "app.live.main:app", "--host", "0.0.0.0", "--port", "8001", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    # --ws-per-message-deflate false: 소켓마다 붙던 압축 버퍼(zlib)를 끔. 켜 두면 관람객이 나가도 프로세스 메모리가
+    #   돌아오지 않고 접속·종료를 반복할수록 계속 늘었음 (12/2 극단 시험 471MB/512MB). 자막은 짧은 JSON 이라 압축 이득이 거의 없음
+    command: ["uvicorn", "app.live.main:app", "--host", "0.0.0.0", "--port", "8001", "--proxy-headers", "--forwarded-allow-ips", "*",
+              "--ws-per-message-deflate", "false"]
+    ulimits:
+      nofile: 65536   # 관람객 소켓 수천 개
     mem_limit: 512m
 
   db:
@@ -62,7 +69,10 @@ services:
 
   redis:   # 세션 진행 상태 · 자막 Pub/Sub. 저장 안 함 (자막 원문을 디스크에 남기지 않음)
     image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb"]
+    # 한도에 닿으면 지우지 않고 쓰기만 거절(noeviction): 세션 상태를 몰래 지우면 진행 중 해설이 깨지므로.
+    # 관람객마다 구독 연결을 열던 때는 2,000명 세션 종료 순간 83MB 까지 올라 한도를 넘었음 → 구독을 프로세스당 1개로 모은 뒤
+    # 같은 2,000명 시험에서 2MB 안팎 (app/live/hub.py)
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
     mem_limit: 128m
     restart: unless-stopped
 
