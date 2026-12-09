@@ -191,8 +191,6 @@ async def _guide(ws: WebSocket, code: str, token: str):
 
     sock, r, pipeline = Socket(ws), ws.app.state.redis, ws.app.state.pipeline
     await mark_live(pool, r, code)
-    hub, channels = ws.app.state.hub, (store.guide_channel(code), store.ctl_channel(code))  # ctl: 다른 기기에서 종료해도 알 수 있게
-    q = await hub.subscribe(*channels)  # 아래 try 의 cleanup 에서 해제
     # 확정 문장은 순서대로 따로 처리 → 번역이 늦어도 해설사 소켓의 받기·ping 이 막히지 않음
     lines: asyncio.Queue[str] = asyncio.Queue(maxsize=100)
 
@@ -210,6 +208,10 @@ async def _guide(ws: WebSocket, code: str, token: str):
                 log.exception('자막 처리 실패 %s', code)
 
     stt = make_stt(submit, pipeline.hints)
+    # 구독은 make_stt 뒤에: 그 사이에 예외(STT_PROVIDER 설정 오류 등)가 나면 구독이 해제되지 않고 남음 (PR #59 리뷰 2).
+    # 여기부터 아래 try 까지는 예외가 날 곳이 없고, 해제는 try 의 cleanup 에서 함
+    hub, channels = ws.app.state.hub, (store.guide_channel(code), store.ctl_channel(code))  # ctl: 다른 기기에서 종료해도 알 수 있게
+    q = await hub.subscribe(*channels)
     ended = False
     # 대기열 처리는 소켓 작업과 따로 둠 → 해설사가 끊겨도 처리 중이던 문장과 STT 마지막 문장이 자막으로 나감
     lines_task = asyncio.create_task(worker())

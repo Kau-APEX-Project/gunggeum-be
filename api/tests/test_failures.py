@@ -264,3 +264,17 @@ def test_guide_reconnect_keeps_new_mic_on(client, monkeypatch):
                     seqs.append(m['seq'])
             assert seqs == [1, 2]
             assert client.get(f"/api/sessions/{s['code']}").json()['micOn'] is True
+
+
+def test_guide_stt_setup_error_leaves_no_subscription(client, monkeypatch):
+    """음성 인식 준비(make_stt)가 실패해도 공용 구독(hub)에 해설사 대기열이 남지 않음 (PR #59 리뷰 2)"""
+    import app.live.routes as routes
+
+    def broken_stt(*a, **k):
+        raise KeyError('STT_PROVIDER')
+    monkeypatch.setattr(routes, 'make_stt', broken_stt)
+    s = create(client)
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"/ws/sessions/{s['code']}/guide?token={s['guideToken']}") as g:
+            g.receive_json()
+    assert client.app.state.hub.queues == {}
