@@ -19,7 +19,13 @@ ENDED_TTL = 3600  # 세션 종료 후 1시간 뒤 상태 삭제
 
 
 def make_redis() -> aioredis.Redis:
-    return aioredis.from_url(os.environ.get('REDIS_URL', 'redis://localhost:6379/0'), decode_responses=True)
+    """연결 수에 상한을 둠 (REDIS_MAX_CONNECTIONS, 기본 50). 상한이 없으면 동시에 몰린 명령 수만큼 연결을 열고
+    끝나도 닫지 않아(12/2 극단 시험: 관람객 수만큼 남음) Redis·이 프로세스 메모리를 계속 차지함.
+    다 쓰고 있으면 5초까지 기다렸다가 ConnectionError (→ 소켓은 1013, REST 는 503 "서버를 준비 중입니다")"""
+    pool = aioredis.BlockingConnectionPool.from_url(
+        os.environ.get('REDIS_URL', 'redis://localhost:6379/0'), decode_responses=True,
+        max_connections=int(os.environ.get('REDIS_MAX_CONNECTIONS') or 50), timeout=5)
+    return aioredis.Redis.from_pool(pool)  # aclose 때 풀도 닫힘
 
 
 def key(code: str, *parts: str) -> str:

@@ -6,6 +6,13 @@ from app.core import core_getter
 from app.main import app
 
 
+def raise_throttle():
+    """Bedrock Titan 임베딩이 계정 한도에 걸릴 때 vendor 에서 올라오는 예외 (12/2 극단 시험 로그와 같은 모양)"""
+    from botocore.exceptions import ClientError
+    raise ClientError({'Error': {'Code': 'ThrottlingException', 'Message': 'Too many requests, please wait before trying again.'}},
+                      'InvokeModel')
+
+
 class FakeCore:
     def __init__(self):
         self.asked, self.requested = [], []
@@ -16,6 +23,8 @@ class FakeCore:
         self.context.append((history, here, nearest))
         if 'boom' in question:
             raise RuntimeError('OpenAI 키 없음 sk-secret')
+        if 'throttle' in question or '한도' in question or 'ถาม' in question:
+            raise_throttle()
         if '코스' in question:  # 팀 로직이 코스 요청으로 판정한 경우의 응답 모양 (llm-gps API.md §2)
             return {'answer': '왕비 이야기 코스입니다.', 'language': 'ko',
                     'action': {'type': 'course', 'course': {'minutes': 40, 'start': 'place:gyotaejeon',
@@ -27,6 +36,8 @@ class FakeCore:
 
     def course(self, request, language=None, here=None):
         self.requested.append((request, language))
+        if 'throttle' in request:
+            raise_throttle()
         self.course_here.append(here)
         if 'one minute' in request:  # 시간 안에 다녀올 곳이 없으면 stops 가 빈 배열
             return {'answer': 'There is not enough time.', 'language': 'en',
@@ -176,3 +187,50 @@ def test_bad_body_is_400_even_if_core_cannot_start():
 def test_unknown_path_is_404(client):
     r = client.get('/api/nope')
     assert r.status_code == 404 and r.json() == {'error': '없는 경로'}
+
+
+@pytest.mark.parametrize('body,lang', [
+    ({'question': 'throttle please'}, 'en'),            # language 없음 + 영어 → en
+    ({'question': '한도 테스트'}, 'ko'),                    # 한글 → ko
+    ({'question': 'ถาม throttle'}, 'th'),                  # 태국 문자 → th
+    ({'question': '한도 테스트', 'language': 'en'}, 'en'),  # 앱이 보낸 language 가 우선
+])
+def test_ask_ai_throttled_is_503_in_visitor_language(client, body, lang):
+    """AI 호출 한도(ThrottlingException) → 500 이 아니라 503 + Retry-After + 관람객 언어 안내"""
+    from app.errors import BUSY_MESSAGES
+    r = client.post('/api/ask', json=body)
+    assert r.status_code == 503
+    assert r.headers['Retry-After'] == '10'
+    assert r.json() == {'error': BUSY_MESSAGES[lang]}
+
+
+def test_course_ai_throttled_is_503(client):
+    r = client.post('/api/course', json={'request': 'throttle 30 minutes', 'language': 'th'})
+    assert r.status_code == 503 and 'Retry-After' in r.headers
+    from app.errors import BUSY_MESSAGES
+    assert r.json() == {'error': BUSY_MESSAGES['th']}
+
+
+def test_throttled_detects_wrapped_and_openai_errors():
+    import httpx
+    import openai
+    from botocore.exceptions import ClientError
+    from app.errors import throttled
+    boto = ClientError({'Error': {'Code': 'ThrottlingException', 'Message': 'x'}}, 'InvokeModel')
+    try:
+        try:
+            raise boto
+        except ClientError as e:
+            raise RuntimeError('vendor 가 감쌈') from e
+    except RuntimeError as wrapped:
+        assert throttled(wrapped) == 'aws:ThrottlingException'
+    req = httpx.Request('POST', 'https://api.openai.com/v1/responses')
+    rate = openai.RateLimitError('rate', response=httpx.Response(429, request=req), body=None)
+    assert throttled(rate) == 'openai:RateLimitError'
+    other = ClientError({'Error': {'Code': 'AccessDeniedException', 'Message': 'x'}}, 'InvokeModel')
+    assert throttled(other) is None and throttled(RuntimeError('x')) is None
+
+
+def test_other_errors_stay_500(client):
+    r = client.post('/api/ask', json={'question': 'boom'})
+    assert r.status_code == 500 and 'Retry-After' not in r.headers

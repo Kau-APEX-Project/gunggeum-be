@@ -19,8 +19,12 @@ def create_app(rest: bool = True, live: bool = False) -> FastAPI:
         app.state.redis = store.make_redis()
         if live:
             from app.live.pipeline import make_pipeline
+            from app.live.hub import Hub
             app.state.pipeline = make_pipeline(app.state.pool, app.state.redis)
+            app.state.hub = Hub(app.state.redis)  # Redis 구독 연결은 프로세스당 1개 (관람객 수와 무관)
         yield
+        if live:
+            await app.state.hub.aclose()
         await app.state.redis.aclose()
         await app.state.pool.close()
 

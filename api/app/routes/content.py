@@ -5,7 +5,8 @@
   POST /api/course   테마 코스 (nearest 권역에서 출발)
   GET  /api/health   배포 확인 (DB·LLM 안 부름). ?deep=1 이면 DB 까지 확인 (안 되면 503)
 """
-from typing import Any, Literal
+import logging
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -13,13 +14,25 @@ from pydantic import BaseModel, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.core import core_getter
-from app.errors import error
+from app.errors import busy, error, throttled
 from app.settings import env
 
 MAX_CHARS = 300  # API 명세서 2.1·4.1: 1~300자, 넘으면 400 (글자 수 기준)
 Lang = Literal['ko', 'en', 'th']
 
 router = APIRouter(prefix='/api')
+log = logging.getLogger('gunggeum.api')
+
+
+async def run_llm(fn: Callable[[], dict], language: str | None, text: str):
+    """질문·코스 실행. AI 호출 한도에 걸리면 500 대신 503 "잠시 후 다시" (관람객 언어로, errors.busy)"""
+    try:
+        return await run_in_threadpool(fn)
+    except Exception as e:
+        if not (why := throttled(e)):
+            raise
+        log.warning('AI 호출 한도 초과 (%s) → 503 안내: %r', why, e)
+        return busy(language, text)
 
 
 def clean(v: str) -> str:
@@ -67,8 +80,9 @@ async def health(request: Request, deep: bool = False):
 
 @router.post('/ask')
 async def ask(body: AskIn, core=Depends(core_getter)):
-    return await run_in_threadpool(lambda: core().ask(body.question, body.language,
-                                                      history=body.history, here=body.here, nearest=body.nearest))
+    return await run_llm(lambda: core().ask(body.question, body.language,
+                                            history=body.history, here=body.here, nearest=body.nearest),
+                         body.language, body.question)
 
 
 @router.get('/card')
@@ -82,4 +96,5 @@ async def card(id: str = Query(min_length=1), core=Depends(core_getter)):
 
 @router.post('/course')
 async def course(body: CourseIn, core=Depends(core_getter)):
-    return await run_in_threadpool(lambda: core().course(body.request, body.language, here=body.nearest or body.here))
+    return await run_llm(lambda: core().course(body.request, body.language, here=body.nearest or body.here),
+                         body.language, body.request)
