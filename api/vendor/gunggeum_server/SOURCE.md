@@ -6,7 +6,7 @@
 |---|---|
 | 저장소 | `Kau-APEX-Project/gunggeum-ai-llm-gps` |
 | 경로 | `server/` (+ `db/` → 이 리포의 `db/`) |
-| 커밋 | `25f6e6805559669ce2b01e0b38fb2744ab7f1bfb` (2026-12-06, llm-gps PR #13 머지 커밋: 답변의 마크다운 기호 지우기. `cc05eea` 이후 바뀐 파일은 `server/ask.py` 하나) |
+| 커밋 | `d8f8d491fbc8d3f68d1ab1695998c415de8e637a` (2026-12-13, llm-gps PR #14 머지 커밋: 코스 순서 — 걷기 합이 1분 안으로 비슷해도 지나가는 길에 들르기. `25f6e68` 이후 바뀐 서버 파일은 `server/course.py` 하나) |
 | 이전 | `Kau-APEX-Project/gunggeum` `deploy/server/` `0c7d687` (2026-10-23) |
 | 담당 | 박윤서 (로직), 김병진 (HTTP 서버) |
 
