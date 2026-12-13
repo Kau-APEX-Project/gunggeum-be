@@ -97,6 +97,9 @@
 | POST | `/api/stats/visits` | T-51 (익명 집계) | 구현 |
 | GET | `/api/admin/stats/visits` | 운영자 (집계 조회) **[추가]** | 구현 |
 | GET | `/api/admin/stats/sessions` | 운영자 (집계 조회) **[추가]** | 구현 |
+| GET | `/api/admin/guide-access-code` | 운영자 (해설사 접근 코드) **[추가]** | 구현 |
+| POST | `/api/admin/guide-access-code/rotate` | 운영자 (해설사 접근 코드) **[추가]** | 구현 |
+| POST | `/api/admin/guide-invites` | 운영자 (해설사 초대 QR) **[추가]** | 구현 |
 | WS | `/ws/sessions/{code}/guide` | G-03 | 구현 |
 | WS | `/ws/sessions/{code}/listen` | T-31 | 구현 |
 
@@ -533,6 +536,35 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 | `peakListeners` | 세션별 최대 동시 청취자의 합. 세션이 끝날 때 기록되므로 진행 중 세션은 0 |
 | `languages` | 언어별 최대 동시 청취자의 합 (끝난 세션만) |
 
+### 6.5 해설사 접근 코드 · 초대 QR **[추가]** (구현)
+
+화면 없음 (`/api/docs` 의 Authorize 버튼에 ADMIN_TOKEN). 인증·요청 제한은 §6.4 와 같음. 시연·현장에서 서버 `.env` 를 열지 않고 해설사에게 세션 만들기 권한을 주려고 추가.
+
+접근 코드 우선순위: **운영자 API 로 발급한 코드 > 환경 변수 `GUIDE_ACCESS_CODE` > 없음(검사 안 함)**. 발급한 코드는 DB(`guide_access`, 한 줄)에 scrypt 해시만 저장하고, 값은 발급 응답에서 한 번만 보여 줌.
+
+#### `GET /api/admin/guide-access-code` — 상태
+
+| 필드 | 설명 |
+| --- | --- |
+| `enabled` | 세션 만들기에서 코드를 검사하는지 |
+| `source` | `issued`(운영자 API 로 발급) · `env`(.env 값) · `none` |
+| `updatedAt` · `updatedBy` | 마지막 발급 시각 · 입력자(`X-Admin-Name`). `issued` 일 때만 |
+
+코드 값은 응답에 없음.
+
+#### `POST /api/admin/guide-access-code/rotate` — 새 코드 발급
+
+본문(선택): `{"code": "..."}` 8~100자, 공백 없음, 그대로(대소문자 구분) 비교. 비우면 서버가 `XXXXX-XXXXX`(헷갈리는 0·O·1·I 제외) 로 만들고, 이 코드는 대소문자·하이픈·공백을 무시하고 비교. 응답 `{"code", "updatedAt", "updatedBy"}`. 발급 즉시 이전 코드와 `.env` 값은 쓸 수 없음.
+
+#### `POST /api/admin/guide-invites` — 1회용 초대 코드 · QR
+
+본문(선택): `{"minutes": 30}` 1~1440. 쿼리 `format=json`(기본) · `png`.
+
+- `json` → 201 `{"invite": "gi_...", "url": "<GUIDE_INVITE_BASE_URL 또는 PUBLIC_BASE_URL>/#invite=gi_...", "expiresAt", "createdBy"}`
+- `png` → 201 QR 이미지(`image/png`, `Cache-Control: no-store`, 헤더 `X-Invite-Expires-At`). Swagger 에서 바로 보임
+
+초대 코드는 Redis 에 해시만 저장, 정한 시간이 지나거나 세션을 **한 번** 만들면 사라짐 (세션 저장이 실패하면 남은 시간 그대로 되돌림). 접근 코드가 하나도 설정되지 않았으면 이 기능 전처럼 `accessCode` 를 검사하지 않음. 해설사 앱은 `#invite=` 를 읽어 세션 만들기(G-01) 접근 코드 칸에 넣음 (`#` 뒤는 서버 로그에 남지 않음).
+
 ---
 
 ## 7. 라이브 투어 (구현)
@@ -569,7 +601,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 | `title` | string | X | 투어 제목, 100자 이하 |
 | `consent` | boolean | O | 음성 미저장 동의. `true`가 아니면 400 |
 | `guideName` | string | X | T-31 헤더 표시용 (예: "Guide Kim"), 40자 이하 |
-| `accessCode` | string | 조건부 | 서버에 `GUIDE_ACCESS_CODE`가 설정되어 있으면 필수, 다르면 403 (기능 명세서 17-1 제안안) |
+| `accessCode` | string | 조건부 | 접근 코드(운영자 발급 코드 또는 `GUIDE_ACCESS_CODE`)가 있으면 필수, 다르면 403. **[추가]** 1회용 초대 코드(`gi_...`, §6.5)도 받음 (기능 명세서 17-1) |
 | `tourTime` **[추가]** | string | X | `HH:MM`. 오늘 해설 일정(T-30)의 그 시각에 이 세션을 연결 |
 
 **응답 201**

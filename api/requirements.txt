@@ -5,6 +5,7 @@ redis==5.2.1
 amazon-transcribe==0.6.2
 tzdata
 httpx==0.28.1
+segno==1.6.6  # 해설사 초대 QR 이미지 (순수 파이썬)
 # vendor/gunggeum_server (팀 deploy/server/requirements.txt 와 같음)
 boto3
 korean-romanizer

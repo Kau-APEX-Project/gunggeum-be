@@ -80,6 +80,12 @@ create table if not exists visit_stat (              -- 날짜·POI·언어·사
   count     int not null default 0,
   primary key (stat_date, poi_id, lang, event)
 );
+create table if not exists guide_access (            -- 운영자 API 로 발급한 해설사 접근 코드 (한 줄, 해시만). 없으면 .env GUIDE_ACCESS_CODE
+  id         int primary key check (id = 1),
+  code_hash  text not null,
+  updated_at timestamptz not null,
+  updated_by text not null
+);
 -- 관리자 API: 누가(X-Admin-Name) 언제 넣었는지. 먼저 만든 테이블에도 붙도록 add column if not exists
 alter table notice        add column if not exists created_by text;
 alter table tour_schedule add column if not exists created_by text;

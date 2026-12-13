@@ -5,7 +5,8 @@
   POST /api/sessions/{code}/end       세션 종료 (Authorization: Bearer <guideToken>)
   GET  /api/sessions/{code}/summary   세션 요약 (집계값과 카드 id 만)
 
-정해지지 않은 것은 제안안으로 구현: 가이드 접근 제어 = 환경 변수 GUIDE_ACCESS_CODE 하나 (비우면 검사 안 함, 기능 명세서 17-1)."""
+가이드 접근 제어: 운영자가 발급한 코드(app/routes/guide_access.py) > 환경 변수 GUIDE_ACCESS_CODE > 없으면 검사 안 함 (기능 명세서 17-1).
+접근 코드 칸에 1회용 초대 코드(QR)를 넣어도 됨."""
 import hashlib
 import hmac
 import re
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 from app import store
 from app.deps import db, rds
 from app.errors import ApiError
+from app.routes import guide_access
 from app.settings import env, iso, now
 
 router = APIRouter(prefix='/api/sessions')
@@ -81,9 +83,18 @@ class SessionIn(BaseModel):
 async def create(body: SessionIn, pool=Depends(db), r=Depends(rds)):
     if not body.consent:
         raise ApiError(400, '음성 미저장 동의(consent)가 필요합니다')
-    expected = env('GUIDE_ACCESS_CODE')
-    if expected and not hmac.compare_digest((body.accessCode or '').encode(), expected.encode()):
+    ok, restore = await guide_access.check(pool, r, body.accessCode or '')
+    if not ok:
         raise ApiError(403, '가이드 접근 코드가 올바르지 않습니다')
+    try:
+        return await _create(body, pool, r)
+    except Exception:
+        if restore:  # 세션을 못 만들었으면 1회용 초대 코드를 되돌려 다시 쓸 수 있게
+            await restore()
+        raise
+
+
+async def _create(body: SessionIn, pool, r) -> dict:
 
     token, started = secrets.token_urlsafe(32), now()
     async with pool.connection() as c:

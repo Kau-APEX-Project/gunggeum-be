@@ -51,7 +51,7 @@ gunggeum-be/
 | GET | `/api/health` | 배포 확인 | `{"status":"ok","version":...}`, DB·LLM 안 부름 |
 | GET | `/api/notices?lang=&since=` | T-10, T-50 | 번역 없으면 한국어 원문(`lang: ko`) |
 | GET | `/api/tours/today` | T-30 | |
-| POST | `/api/sessions` | G-01 | `consent` 필수, `GUIDE_ACCESS_CODE` 가 있으면 `accessCode` 필수, 선택 `tourTime` |
+| POST | `/api/sessions` | G-01 | `consent` 필수, 접근 코드가 있으면 `accessCode` 필수(1회용 초대 코드도 됨), 선택 `tourTime` |
 | GET | `/api/sessions/{code}` | T-31, G-02 | |
 | POST | `/api/sessions/{code}/end` | G-03 | `Authorization: Bearer <guideToken>` |
 | GET | `/api/sessions/{code}/summary` | T-32, G-04 | |
@@ -61,6 +61,7 @@ gunggeum-be/
 
 | GET · POST | `/api/admin/notice-drafts` | 운영자 | 자동 수집한 공지 초안 목록 · 번역 미리보기 · 승인 · 거절. 승인한 것만 공개 |
 | GET | `/api/admin/stats/visits`, `/api/admin/stats/sessions` | 운영자 | 익명 방문 집계(기간·장소·언어·사건별, `format=csv`) · 해설 세션 집계 조회. 합계 숫자만 |
+| GET · POST | `/api/admin/guide-access-code`, `/rotate`, `/api/admin/guide-invites` | 운영자 | 해설사 접근 코드 상태·재발급(.env 보다 우선, 해시만 저장) · 1회용 초대 코드·QR(`format=png`) |
 | POST · GET · DELETE | `/api/admin/notices`, `/api/admin/tours` | 운영자 | 공지·해설 일정 입력. `Authorization: Bearer <ADMIN_TOKEN>` (비우면 꺼짐) |
 | GET | `/api/dev/live-tester` | 개발용 | 라이브 투어 브라우저 테스트 페이지 (`DEV_TOOLS=1`일 때만) |
 
