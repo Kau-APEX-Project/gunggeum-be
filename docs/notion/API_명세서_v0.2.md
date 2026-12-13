@@ -554,7 +554,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 
 #### `POST /api/admin/guide-access-code/rotate` — 새 코드 발급
 
-본문(선택): `{"code": "..."}` 8~100자, 공백 없음. 비우면 서버가 `XXXXX-XXXXX`(헷갈리는 0·O·1·I 제외) 로 만듦. 응답 `{"code", "updatedAt", "updatedBy"}`. 발급 즉시 이전 코드와 `.env` 값은 쓸 수 없음.
+본문(선택): `{"code": "..."}` 8~100자, 공백 없음, 그대로(대소문자 구분) 비교. 비우면 서버가 `XXXXX-XXXXX`(헷갈리는 0·O·1·I 제외) 로 만들고, 이 코드는 대소문자·하이픈·공백을 무시하고 비교. 응답 `{"code", "updatedAt", "updatedBy"}`. 발급 즉시 이전 코드와 `.env` 값은 쓸 수 없음.
 
 #### `POST /api/admin/guide-invites` — 1회용 초대 코드 · QR
 
@@ -563,7 +563,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 - `json` → 201 `{"invite": "gi_...", "url": "<GUIDE_INVITE_BASE_URL 또는 PUBLIC_BASE_URL>/#invite=gi_...", "expiresAt", "createdBy"}`
 - `png` → 201 QR 이미지(`image/png`, `Cache-Control: no-store`, 헤더 `X-Invite-Expires-At`). Swagger 에서 바로 보임
 
-초대 코드는 Redis 에 해시만 저장, 정한 시간이 지나거나 세션을 **한 번** 만들면 사라짐. 해설사 앱은 `#invite=` 를 읽어 세션 만들기(G-01) 접근 코드 칸에 넣음 (`#` 뒤는 서버 로그에 남지 않음).
+초대 코드는 Redis 에 해시만 저장, 정한 시간이 지나거나 세션을 **한 번** 만들면 사라짐 (세션 저장이 실패하면 남은 시간 그대로 되돌림). 접근 코드가 하나도 설정되지 않았으면 이 기능 전처럼 `accessCode` 를 검사하지 않음. 해설사 앱은 `#invite=` 를 읽어 세션 만들기(G-01) 접근 코드 칸에 넣음 (`#` 뒤는 서버 로그에 남지 않음).
 
 ---
 

@@ -5,6 +5,7 @@
   POST /api/admin/guide-invites              1회용 초대 코드 + 참여 링크 (?format=png 면 QR 이미지)
 
 접근 코드 우선순위: DB 에 발급한 코드(guide_access) > 환경 변수 GUIDE_ACCESS_CODE > 없음(검사 안 함, 지금과 같음).
+서버가 만든 코드는 대소문자·하이픈을 무시하고 비교, 직접 정한 코드는 그대로 비교.
 초대 코드: Redis 에 해시만 저장, 정한 시간(기본 30분)이 지나거나 세션을 한 번 만들면 사라짐.
   해설사는 접근 코드 칸에 초대 코드를 넣어도 됨 → POST /api/sessions 의 accessCode 하나로 둘 다 받음.
   링크는 <PUBLIC_BASE_URL>/#invite=<초대 코드>. '#' 뒤는 브라우저가 서버로 보내지 않아 CloudFront·Nginx 로그에 남지 않음."""
@@ -14,7 +15,7 @@ import io
 import logging
 import secrets
 from datetime import timedelta
-from typing import Literal
+from typing import Awaitable, Callable, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
@@ -37,16 +38,23 @@ def new_code() -> str:
     return f'{s[:5]}-{s[5:]}'
 
 
-def hash_code(code: str, salt: bytes | None = None) -> str:
+def normalize(code: str) -> str:
+    """서버가 만든 코드(XXXXX-XXXXX)는 대소문자·하이픈·공백을 무시하고 비교 (폰에서 소문자로 쳐도 됨)"""
+    return ''.join(code.split()).replace('-', '').upper()
+
+
+def hash_code(code: str, salt: bytes | None = None, loose: bool = False) -> str:
+    """loose = 서버가 만든 코드 → 정규화한 값으로 해시 ('scrypt-n$' 표시). 직접 정한 코드는 그대로 ('scrypt$')"""
     salt = salt or secrets.token_bytes(16)
-    return f'scrypt${salt.hex()}${hashlib.scrypt(code.encode(), salt=salt, **SCRYPT).hex()}'
+    text = normalize(code) if loose else code
+    return f"{'scrypt-n' if loose else 'scrypt'}${salt.hex()}${hashlib.scrypt(text.encode(), salt=salt, **SCRYPT).hex()}"
 
 
 def code_matches(code: str, stored: str) -> bool:
     try:
-        _, salt, _h = stored.split('$')
-        return hmac.compare_digest(hash_code(code, bytes.fromhex(salt)), stored)
-    except ValueError:
+        kind, salt, _h = stored.split('$')
+        return hmac.compare_digest(hash_code(code, bytes.fromhex(salt), loose=kind == 'scrypt-n'), stored)
+    except (ValueError, UnicodeEncodeError):
         return False
 
 
@@ -59,16 +67,36 @@ async def stored_code(pool) -> dict | None:
         return await (await c.execute('select code_hash, updated_at, updated_by from guide_access where id = 1')).fetchone()
 
 
-async def access_ok(pool, r, given: str) -> bool:
-    """세션 만들기 때 부름. 초대 코드면 한 번 쓰고 지움, 아니면 접근 코드와 비교. 둘 다 설정이 없으면 통과(지금과 같음)"""
+Restore = Callable[[], Awaitable[None]] | None
+
+
+async def check(pool, r, given: str) -> tuple[bool, Restore]:
+    """세션 만들기 때 부름 → (통과 여부, 되돌리기).
+    접근 코드가 하나도 설정되지 않았으면 무엇을 넣든 통과 (이 기능 전과 같음, 초대 코드도 쓰지 않음).
+    초대 코드면 한 번 쓰고 지움 → 뒤 단계(세션 저장)가 실패하면 되돌리기로 남은 시간만큼 다시 넣음."""
     given = (given or '').strip()
-    if given.startswith(INVITE_PREFIX):
-        return await r.getdel(invite_key(given)) is not None
     row = await stored_code(pool)
-    if row:
-        return code_matches(given, row['code_hash'])
     expected = env('GUIDE_ACCESS_CODE')
-    return not expected or hmac.compare_digest(given.encode(), expected.encode())
+    if not row and not expected:
+        return True, None
+    if given.startswith(INVITE_PREFIX):
+        k = invite_key(given)
+        ttl = await r.pttl(k)
+        who = await r.getdel(k)
+        if who is None:
+            return False, None
+
+        async def restore() -> None:
+            if ttl > 0:
+                await r.set(k, who, px=ttl, nx=True)
+        return True, restore
+    if row:
+        return code_matches(given, row['code_hash']), None
+    return hmac.compare_digest(given.encode(), expected.encode()), None
+
+
+async def access_ok(pool, r, given: str) -> bool:
+    return (await check(pool, r, given))[0]
 
 
 @router.get('/guide-access-code')
@@ -87,14 +115,14 @@ class RotateIn(BaseModel):
 @router.post('/guide-access-code/rotate')
 async def rotate(body: RotateIn | None = None, pool=Depends(db), who: str = Depends(admin)):
     """새 접근 코드를 만들고 이전 코드(.env 값 포함)는 바로 못 쓰게 함. 코드 값은 이 응답에서만 보임"""
-    code = (body.code if body and body.code else None) or new_code()
-    if code.startswith(INVITE_PREFIX):
-        code = new_code()  # 초대 코드와 헷갈리지 않게
+    code = body.code if body and body.code and not body.code.startswith(INVITE_PREFIX) else None  # 초대 코드와 헷갈리지 않게
+    loose = code is None
+    code = code or new_code()
     at = now()
     async with pool.connection() as c:
         await c.execute('insert into guide_access (id, code_hash, updated_at, updated_by) values (1, %s, %s, %s) '
                         'on conflict (id) do update set code_hash = excluded.code_hash, updated_at = excluded.updated_at, '
-                        'updated_by = excluded.updated_by', (hash_code(code), at, who))
+                        'updated_by = excluded.updated_by', (hash_code(code, loose=loose), at, who))
     log.info('해설사 접근 코드 재발급 by=%s', who)
     return {'code': code, 'updatedAt': iso(at), 'updatedBy': who}
 

@@ -35,7 +35,7 @@ def test_rotate_replaces_env_code(client, monkeypatch, sql):
 
     # 서버엔 해시만
     row = sql.execute('select code_hash from guide_access').fetchone()
-    assert code not in row['code_hash'] and row['code_hash'].startswith('scrypt$')
+    assert code not in row['code_hash'] and row['code_hash'].startswith('scrypt-n$')
 
     s = client.get('/api/admin/guide-access-code', headers=ADMIN).json()
     assert (s['enabled'], s['source'], s['updatedBy']) == (True, 'issued', 'ippo') and 'code' not in s
@@ -108,3 +108,39 @@ def test_invite_qr_png(client):
 @pytest.mark.parametrize('minutes', [0, 1441])
 def test_invite_minutes_range(client, minutes):
     assert client.post('/api/admin/guide-invites', headers=ADMIN, json={'minutes': minutes}).status_code == 400
+
+
+def test_no_code_configured_accepts_anything(client):
+    """접근 코드가 하나도 없으면 이 기능 전처럼 무엇을 넣든 통과 (gi_ 로 시작해도)"""
+    assert create(client, 'gi_anything-goes').status_code == 201
+    assert create(client, '').status_code == 201
+
+
+def test_issued_code_ignores_case_and_hyphen(client):
+    code = client.post('/api/admin/guide-access-code/rotate', headers=ADMIN).json()['code']
+    for typed in (code.lower(), code.replace('-', ''), f' {code[:5]} {code[6:]} '.lower()):
+        assert create(client, typed).status_code == 201
+    assert create(client, code[:-1]).status_code == 403
+
+
+def test_chosen_code_is_exact(client):
+    client.post('/api/admin/guide-access-code/rotate', headers=ADMIN, json={'code': 'Demo-1218-ok'})
+    assert create(client, 'Demo-1218-ok').status_code == 201
+    assert create(client, 'demo-1218-ok').status_code == 403
+
+
+def test_invite_comes_back_when_session_fails(client, monkeypatch):
+    """초대 코드를 쓴 뒤 세션 저장이 실패하면 초대 코드를 되돌림 (남은 시간 그대로)"""
+    from app import store
+    client.post('/api/admin/guide-access-code/rotate', headers=ADMIN)
+    inv = client.post('/api/admin/guide-invites', headers=ADMIN).json()['invite']
+
+    async def boom(*a, **k):
+        raise RuntimeError('redis down')
+    original = store.init_session
+    monkeypatch.setattr(store, 'init_session', boom)
+    with pytest.raises(RuntimeError):
+        create(client, inv)
+    monkeypatch.setattr(store, 'init_session', original)
+    assert create(client, inv).status_code == 201
+    assert create(client, inv).status_code == 403

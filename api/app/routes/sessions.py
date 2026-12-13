@@ -83,8 +83,18 @@ class SessionIn(BaseModel):
 async def create(body: SessionIn, pool=Depends(db), r=Depends(rds)):
     if not body.consent:
         raise ApiError(400, '음성 미저장 동의(consent)가 필요합니다')
-    if not await guide_access.access_ok(pool, r, body.accessCode or ''):
+    ok, restore = await guide_access.check(pool, r, body.accessCode or '')
+    if not ok:
         raise ApiError(403, '가이드 접근 코드가 올바르지 않습니다')
+    try:
+        return await _create(body, pool, r)
+    except Exception:
+        if restore:  # 세션을 못 만들었으면 1회용 초대 코드를 되돌려 다시 쓸 수 있게
+            await restore()
+        raise
+
+
+async def _create(body: SessionIn, pool, r) -> dict:
 
     token, started = secrets.token_urlsafe(32), now()
     async with pool.connection() as c:
