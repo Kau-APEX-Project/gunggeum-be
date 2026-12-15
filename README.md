@@ -123,7 +123,7 @@ cd api && set -a && . ../.env && set +a && .venv/bin/uvicorn app.main:app --relo
 
 1. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → 터널 만들기(Docker) → **토큰**을 `.env`의 `CLOUDFLARE_TUNNEL_TOKEN`에 넣음
 2. 같은 터널의 Public Hostname: `gunggeum-dev.<도메인>` → 서비스 `HTTP` · `nginx:80`
-3. `.env`: `PUBLIC_BASE_URL=https://gunggeum-dev.<도메인>` (QR 참여 링크), FE 개발 서버가 다른 주소면 `CORS_ORIGINS`에 추가
+3. `.env`: `PUBLIC_BASE_URL=<관람객 앱 주소>` (QR 참여 링크 앞부분. API 주소가 아니라 앱 화면이 열리는 주소), FE 개발 서버가 다른 주소면 `CORS_ORIGINS`에 추가
 4. 띄우기
 ```bash
 docker compose --profile tunnel up -d
@@ -135,5 +135,5 @@ docker compose --profile tunnel up -d
 - `HTTP_BIND=0.0.0.0`, `HTTP_PORT=80`, 보안 그룹 80은 CloudFront 관리형 프리픽스 리스트(`com.amazonaws.global.cloudfront.origin-facing`)만 허용.
 - CloudFront `/api/*`·`/ws/*` 동작: 캐시 끔(`/api/card`만 캐시 허용), 오리진 요청 정책에 `CloudFront-Viewer-Address` 헤더 포함 (Nginx 속도 제한이 관람객 IP를 씀).
 - CloudFront 오리진 응답 제한 시간 기본 30초 → 코스(10~20초) 여유를 위해 60초 권장.
-- 운영 `.env`: `GUIDE_ACCESS_CODE` 채움, `STT_PROVIDER=whisper_http` + `STT_HTTP_URLS`(터널 주소, 1안·3안 순서) + `STT_HTTP_TOKEN`, `STT_HINTS_PATH`(위치별 사전 26곳), `TRANSLATE_PROVIDER=aws`, `ALLOW_TEXT_INPUT=0`, `PUBLIC_BASE_URL=https://<CloudFront 주소>`.
+- 운영 `.env`: `GUIDE_ACCESS_CODE` 채움, `STT_PROVIDER=whisper_http` + `STT_HTTP_URLS`(터널 주소, 1안·3안 순서) + `STT_HTTP_TOKEN`, `STT_HINTS_PATH`(위치별 사전 26곳), `TRANSLATE_PROVIDER=aws`, `ALLOW_TEXT_INPUT=0`, `PUBLIC_BASE_URL=https://gunggeum.kr`(관람객 앱 주소 — API CloudFront 주소를 넣으면 QR 참여 링크 `/live/GB-xxxx` 가 404), `GUIDE_INVITE_BASE_URL=https://gunggeum.kr`.
 - EC2에는 Bedrock(Titan)·Translate(·Transcribe 대안) 권한 IAM 역할을 붙이고 AWS 키 두 개는 비움. `OPENAI_API_KEY`는 `.env`(또는 Secrets Manager)에만.
