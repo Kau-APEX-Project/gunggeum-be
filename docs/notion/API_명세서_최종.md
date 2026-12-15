@@ -1,17 +1,18 @@
 # GungGeum(宮今) API 명세서
 
-- 버전: v0.2
-- 작성일: 2026-10-26 (v0.1: 2026-10-21)
+- 버전: 최종 (v0.1: 2026-10-21, v0.2: 2026-10-26)
+- 작성일: 2026-12-16
 - 작성: Team APEX · 김병진 (BE)
-- 기준: 기능 명세서 v0.3, 백엔드 `gunggeum-be` (FastAPI, 로컬 — 조직 리포 생성 전), 팀 저장소 gunggeum `deploy/` (커밋 `0c7d687`), STT 벤치마크 v2
-- 관련 문서: ERD v0.2 · 서비스 아키텍처 v0.2 · deploy/API.md · 서버를 띄우면 `/api/docs` (Swagger)
+- 기준: 백엔드 `gunggeum-be` develop `d08a114`, 질의응답·코스 로직 `gunggeum-ai-llm-gps` (출처는 `api/vendor/gunggeum_server/SOURCE.md`), 기능 명세서 최종
+- 관련 문서: ERD 최종 · 서비스 아키텍처 최종 · 서버를 띄우면 `/api/docs` (Swagger)
 
 화면과 서버 사이의 모든 인터페이스를 한 문서에 모았습니다. 서버 REST API, S3 정적 파일, 폰 JS 모듈, 라이브 투어 WebSocket을 다룹니다.
 
 > **상태 표기**
 >
-> - **구현** = gunggeum-be에 구현되고 테스트됨 (테스트 55개). 질의응답·카드·코스는 팀 로직(`deploy/server`)을 그대로 감쌈
-> - **[확인 필요]** = 팀 결정이 필요한 부분
+> - **구현** = gunggeum-be에 구현되고 테스트됨 (자동 테스트 316개). 질의응답·카드·코스는 AI 팀 로직(`gunggeum-ai-llm-gps`)을 그대로 감쌈
+> - **[최종]** = v0.2 이후 바뀌거나 추가된 부분
+> - **[확인 필요]** = v0.2 때 팀 결정이 필요했던 부분 (최종본에서는 모두 정리, §9)
 > - **[변경]** = v0.1과 달라진 부분
 
 ## 0. 변경 이력
@@ -20,6 +21,7 @@
 | --- | --- | --- |
 | v0.1 | 2026-10-21 | 초안. 구현 3개(ask·card·course) + 초안 10개 |
 | v0.2 | 2026-10-26 | **13개 모두 구현**(gunggeum-be). 확인 필요 A1~A8 중 A1·A2·A3·A4·A5·A8 정리. 해설사 소켓에 `location` 메시지 추가, 음성 형식 확정(STT 벤치마크 v2) |
+| 최종 | 2026-12-16 | 운영 서버 기준으로 정리. 엔드포인트 13 → **29개**(관광객 13 + 운영자 15 + 개발용 1). 질문 `history`·`here`·`nearest`, 코스 `nearest`, AI 호출 한도 503, 운영자 API(공지·공지 초안·일정·집계·접근 코드·초대 QR), STT = Amazon Transcribe(PCM 조각), 자막 번역 = GPT-6 Luna(2초 넘으면 Amazon Translate), 확인 필요 목록 정리 |
 
 ---
 
@@ -31,7 +33,8 @@
 | --- | --- | --- |
 | API 서비스 | BE·AI | REST JSON API (`/api/*`). 질의응답, 카드, 코스, 세션, 일정, 공지, 집계 |
 | 실시간 통역 | BE | WebSocket (`/ws/*`). 라이브 투어 자막 |
-| STT 서버 **[추가]** | BE·AI | 집 장비(학기 중)에서 Whisper turbo. 실시간 통역 컨테이너만 호출 (앱이 직접 부르지 않음) |
+| 음성 인식·번역 **[최종]** | BE·AI | Amazon Transcribe 스트리밍(위치별 사용자 지정 어휘), GPT-6 Luna 교정·번역(늦으면 Amazon Translate). 실시간 통역 컨테이너만 호출 (앱이 직접 부르지 않음) |
+| 운영자 API **[최종]** | BE | `/api/admin/*`. 화면 없이 `/api/docs` 에서 `ADMIN_TOKEN` 으로 호출 (§6.4~§6.7) |
 | 정적 파일 | BE | S3 + CloudFront. 지도, POI, 판정 존, 사진 |
 | 폰 모듈 | FE | `judge.mjs` (방문 판정), `route.mjs` (길찾기). 서버 호출 없음 |
 
@@ -41,11 +44,11 @@
 | --- | --- |
 | Base URL | `https://{host}/api` (CloudFront 같은 도메인). 개발: `http://localhost:8080/api` |
 | 형식 | 요청·응답 모두 `application/json; charset=utf-8` |
-| 인증 | 없음 (관광객 익명). 세션 생성은 가이드 접근 코드, 세션 종료·해설사 소켓은 가이드 토큰 |
+| 인증 | 없음 (관광객 익명). 세션 생성은 가이드 접근 코드(또는 1회용 초대 코드), 세션 종료·해설사 소켓은 가이드 토큰, 운영자 API는 `Authorization: Bearer <ADMIN_TOKEN>` |
 | 언어 코드 **[변경]** | 요청·응답 모두 `ko` · `en` · `th` (서버가 팀 로직의 `한국어`·`English`·`ภาษาไทย`와 변환) |
 | 문자 길이 **[변경]** | `question`·`request` 1~300자 (글자 수 기준). **넘으면 400** (팀 deploy/API.md는 "잘라서 씀" → 이 명세 기준으로 통일) |
 | 시각 | ISO 8601, KST (`2026-10-21T14:00:00+09:00`) |
-| CORS | 운영은 같은 도메인이라 끔. 개발은 `CORS_ORIGINS` 환경 변수의 출처만 허용 |
+| CORS **[최종]** | `CORS_ORIGINS` 환경 변수의 출처만 허용. 운영은 관람객 앱 주소(`https://gunggeum.kr`)와 API 주소가 달라 앱 주소를 넣음 |
 
 ### 1.3 에러 형식
 
@@ -58,9 +61,10 @@
 | 코드 | 의미 | 발생 조건 (구현) | 서버 문구 | 앱 처리 |
 | --- | --- | --- | --- | --- |
 | 400 | 잘못된 요청 | JSON 아님, 필수 필드 없음·빈 문자열, 300자 초과, 허용되지 않는 값(언어·event 등), `consent` false | `본문이 JSON 이 아닙니다` / `<필드> 값을 확인하세요` / `음성 미저장 동의(consent)가 필요합니다` | 입력 확인 문구 |
-| 401 | 토큰 없음·틀림 | 세션 종료에 가이드 토큰 없음·틀림 | `가이드 토큰이 필요합니다` | 해설사 화면 재진입 |
-| 403 | 접근 코드 틀림 | 세션 생성 시 `accessCode` 불일치 | `가이드 접근 코드가 올바르지 않습니다` | 코드 다시 입력 |
-| 404 | 없음 | 없는 카드 id·세션 코드·경로 | `없는 카드` / `없는 세션` / `없는 경로` | "찾을 수 없음" 문구 |
+| 401 | 토큰 없음·틀림 | 세션 종료에 가이드 토큰 없음·틀림 / 운영자 API에 관리자 토큰 없음·틀림 | `가이드 토큰이 필요합니다` / `관리자 토큰이 필요합니다` | 해설사 화면 재진입 |
+| 403 | 접근 코드 틀림 · 꺼짐 | 세션 생성 시 `accessCode` 불일치 / 서버에 `ADMIN_TOKEN` 이 없어 운영자 API가 꺼짐 | `가이드 접근 코드가 올바르지 않습니다` / `관리자 기능이 꺼져 있습니다` | 코드 다시 입력 |
+| 404 | 없음 | 없는 카드 id·세션 코드·경로·공지·초안·일정 | `없는 카드` / `없는 세션` / `없는 경로` / `없는 공지` … | "찾을 수 없음" 문구 |
+| 409 **[최종]** | 겹침 | 같은 원문 URL 공지가 이미 있음 / 이미 처리한 공지 초안 | `같은 원문 URL 의 공지가 이미 있습니다` / `이미 처리한 초안입니다` | (운영자) 목록 다시 확인 |
 | 429 | 요청 과다 | Nginx IP별 제한 (§1.4) | `요청이 너무 많습니다. 잠시 후 다시 시도하세요` | S-06 표시 후 재시도 안내 |
 | 500 | 서버 오류 | LLM 오류 등 처리 실패 (내부 메시지는 로그에만) | `답변을 만들지 못했습니다` | 일반 오류 문구 + 재시도 버튼 |
 | 503 | 준비 중 | 서버 재시작·배포 중, DB 연결 안 됨 (3초 안에 응답) | `서버를 준비 중입니다` | 잠시 후 재시도 |
@@ -78,7 +82,7 @@
 | 그 밖의 `/api/*` (`/api/health` 제외) | IP당 분당 120회 | 60회 |
 | `/ws/*` 연결 | IP당 연결 시도 분당 120회, 동시 연결 100개 | 60회 |
 
-관광객 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address` 헤더로 구분합니다 (CloudFront 오리진 요청 정책에 이 헤더를 넣어야 함).
+관광객 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address` 헤더로 구분합니다 (CloudFront 오리진 요청 정책에 이 헤더를 넣어야 함). 운영자 API의 `Authorization` 헤더도 오리진까지 넘어가도록 캐시 정책에 넣었습니다 **[최종]**.
 
 ### 1.5 엔드포인트 한눈에 보기
 
@@ -95,6 +99,11 @@
 | POST | `/api/sessions/{code}/end` | G-03 | 구현 |
 | GET | `/api/sessions/{code}/summary` | T-32, G-04 | 구현 |
 | POST | `/api/stats/visits` | T-51 (익명 집계) | 구현 |
+| POST · GET | `/api/admin/notices` | 운영자 (공지 추가·목록) **[최종]** | 구현 |
+| DELETE | `/api/admin/notices/{id}` | 운영자 (공지 삭제) **[최종]** | 구현 |
+| GET | `/api/admin/notice-drafts` | 운영자 (자동 수집 초안 목록) **[최종]** | 구현 |
+| POST | `/api/admin/notice-drafts/{id}/preview` · `/approve` · `/reject` | 운영자 (초안 번역 미리보기·승인·거절) **[최종]** | 구현 |
+| POST · GET · DELETE | `/api/admin/tours` | 운영자 (해설 일정) **[최종]** | 구현 |
 | GET | `/api/admin/stats/visits` | 운영자 (집계 조회) **[추가]** | 구현 |
 | GET | `/api/admin/stats/sessions` | 운영자 (집계 조회) **[추가]** | 구현 |
 | GET | `/api/admin/guide-access-code` | 운영자 (해설사 접근 코드) **[추가]** | 구현 |
@@ -102,6 +111,9 @@
 | POST | `/api/admin/guide-invites` | 운영자 (해설사 초대 QR) **[추가]** | 구현 |
 | WS | `/ws/sessions/{code}/guide` | G-03 | 구현 |
 | WS | `/ws/sessions/{code}/listen` | T-31 | 구현 |
+| GET | `/api/dev/live-tester` | 개발용 (`DEV_TOOLS=1` 일 때만) | 구현 |
+
+운영자 API 15개 = 공지 3 + 공지 초안 4 + 일정 3 + 집계 2 + 접근 코드·초대 3.
 
 ---
 
@@ -111,17 +123,26 @@
 
 화면: T-41 Chat answer, T-42 No-evidence, T-43 Chat route, T-44 Nearby amenities · 소요 2~9초 (길 찾기 약 2~4초)
 
-질문 하나를 받아 답변과, 필요하면 폰이 할 일(`action`)을 돌려줍니다. 대화 기록은 없고 질문마다 독립입니다.
+질문 하나를 받아 답변과, 필요하면 폰이 할 일(`action`)을 돌려줍니다. 서버는 대화를 저장하지 않습니다. 후속 질문이면 앱이 직전 대화를 `history` 로 함께 보냅니다 **[최종]**.
 
 **요청**
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `question` | string | O | 1~300자, 한·영·태. 넘으면 400 |
-| `language` | string | X | `ko` \| `en` \| `th`. **[변경] 구현됨**: 보내면 그 언어로 답하고, 없으면 질문 글자로 판정 (기능 명세서 17-11 제안안. 팀 승인 필요) |
+| `language` | string | X | `ko` \| `en` \| `th`. 보내면 그 언어로 답하고, 없으면 질문 글자로 판정 (기능 명세서 17-11 확정) |
+| `history` **[최종]** | array | X | 이전 대화 `[{ "question": "...", "answer": "..." }]`. "거기는 누가 살았어?" 같은 후속 질문용. 서버가 최근 3턴, 이전 답변 400자, 질문 300자로 자름. 모양이 틀린 항목은 버림(400 아님) |
+| `here` **[최종]** | string | X | 지금 있는 곳 POI id (폰 `judge.where()`, 전각 30m 안일 때만). "여기 뭐야?" 같은 질문용. 모르는 id는 무시 |
+| `nearest` **[최종]** | string | X | 가장 가까운 POI id (폰 `judge.where(Infinity)`). 질문이 코스 요청일 때 출발 권역 |
 
 ```json
-{ "question": "Why is Gyeonghoeru built on water?", "language": "en" }
+{
+  "question": "Who lived there?",
+  "language": "en",
+  "history": [{ "question": "What is Gyotaejeon?", "answer": "Gyotaejeon was the queen's residence ..." }],
+  "here": "place:gyotaejeon",
+  "nearest": "place:gyotaejeon"
+}
 ```
 
 **응답 200**
@@ -186,7 +207,7 @@
     "type": "course",
     "course": {
       "minutes": 60,
-      "start": "place:gwanghwamun-gate",
+      "start": "place:gyotaejeon",
       "stops": [
         { "id": "place:gyotaejeon", "stayMin": 10 },
         { "id": "nature:향원지", "stayMin": 3 }
@@ -315,12 +336,14 @@ GET /api/card?id=b-160
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `request` | string | O | 1~300자 자유 문장. 예: "왕비 이야기 위주로 40분". 시간이 없으면 60분. 넘으면 400 |
-| `language` | string | X | `ko` \| `en` \| `th`. `/api/ask`와 같은 규칙 **[변경] 구현됨** |
+| `language` | string | X | `ko` \| `en` \| `th`. `/api/ask`와 같은 규칙 |
+| `nearest` **[최종]** | string | X | 가장 가까운 POI id. 그 권역에서 출발·도착. 없으면 `here`, 둘 다 없거나 모르는 id면 광화문 |
+| `here` **[최종]** | string | X | 지금 있는 곳 POI id (`nearest` 가 없을 때만 씀) |
 
 칩 UI를 유지하면 앱이 칩을 문장으로 바꿔 `request`에 넣습니다 (예: 60 min + Gardens → "정원 위주로 60분").
 
 ```json
-{ "request": "a quiet 30-minute walk" }
+{ "request": "a quiet 30-minute walk", "language": "en", "nearest": "place:sujeongjeon" }
 ```
 
 **응답 200**
@@ -330,7 +353,7 @@ GET /api/card?id=b-160
 | `answer` | string | 코스를 이렇게 짠 이유 + 곳마다 볼 것. 카드 링크 포함, 시간·거리 숫자 없음 |
 | `language` | string | `ko` \| `en` \| `th` |
 | `course.minutes` | integer | 요청에서 읽은 가용 시간 (분) |
-| `course.start` | string | 출발 곳 POI id **[추가]** (보낸 위치가 없거나 모르는 id면 `place:gwanghwamun-gate`) |
+| `course.start` | string | 출발 곳 POI id (`nearest`·`here` 권역. 보낸 위치가 없거나 모르는 id면 `place:gwanghwamun-gate`) |
 | `course.stops[]` | array | 들를 곳. 걷는 순서 **[변경]** LLM은 곳만 고르고 순서는 코드가 계산: 걷기 합이 가장 짧은 순서, 같으면 지나가는 길에 들르는 순서 |
 | `course.stops[].id` | string | **[확인됨]** 전각 = `pois.json`의 `id` (예 `place:gyotaejeon`), 자연 지점 = `nature:<이름>` (`servermap/data/places.geojson`의 `name`) |
 | `course.stops[].stayMin` | integer | 머무는 시간 (분) |
@@ -341,6 +364,7 @@ GET /api/card?id=b-160
   "language": "en",
   "course": {
     "minutes": 30,
+    "start": "place:sujeongjeon",
     "stops": [
       { "id": "place:gyotaejeon", "stayMin": 8 },
       { "id": "nature:향원지", "stayMin": 3 }
@@ -351,7 +375,7 @@ GET /api/card?id=b-160
 
 **서버 처리 (LLM 2회)**
 
-1. 경로: 권역 해설 + 후보 간 걷기 시간표를 보고 들를 곳·순서·머무는 시간을 고름. 후보 목록 밖은 고르지 못함. 출발·도착은 광화문 기준
+1. 경로: 권역 해설 + 후보 간 걷기 시간표를 보고 들를 곳·순서·머무는 시간을 고름. 후보 목록 밖은 고르지 못함. 출발·도착은 `nearest` 권역 (없으면 광화문) **[최종]**
 2. 설명: 고른 곳의 DB 문서로 `/api/ask`와 같은 규칙으로 설명
 
 **앱 처리:** `Start navigation` 시 `fitCourse(내 위치, stops, minutes)`로 실제 걷기 시간을 다시 계산 (§5.2)
@@ -375,7 +399,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 | `visit/data/pois.json` | POI 71곳: `id`(예 `place:gwanghwamun-gate`), name, category(gate · hall), pin, zoneIds, approachNodes, serial, group | T-11, T-13, T-16, T-51 |
 | `visit/data/zones.geojson` | 판정 존(마당·띠·문) 도형 | T-13, T-51 |
 | `photos/<serial>.jpg` | 전각 사진 (카드 id `b-<serial>`과 같은 번호) | PNC, T-11, T-12 |
-| 해설 파일 | 전각별 해설 텍스트·오디오 (언어별). 경로 규칙 **[확인 필요]** | T-12 |
+| `audio/<serial>.mp4`, `audio/<serial>_timestamps.json` **[최종]** | 전각·문 71곳 영어 해설 음성(AAC)과 문장별 시각 | T-12, T-13 |
 
 ### 5.2 폰 JS 모듈 (구현)
 
@@ -447,7 +471,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 - `type`: `tour_cancelled` \| `weather` \| `event_change`
 - `id`: `n-<날짜>-<순번>`
 - 배너에는 가장 최근 공지 1건을 표시
-- **입력 [변경]:** 지금은 운영자가 명령으로 넣음 (`python -m app.cli notices add ... --translate`, Translate로 영·태 번역). 10분 간격 자동 수집은 수집 대상이 정해지면 추가 **[확인 필요]**
+- **입력 [최종]:** 운영자 API(§6.6)로 넣거나, 자동 수집한 초안을 운영자가 승인한 것만 공개. 서버 명령(`python -m app.cli notices add ... --translate`)도 그대로 됨
 
 ### 6.3 `POST /api/stats/visits` — 방문 익명 집계 (구현)
 
@@ -467,7 +491,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 ```
 
 - 사용자 식별자, 좌표, 정확한 시각은 보내지 않음
-- 운영기관 리포트용. 필요 여부 자체는 팀 결정 **[확인 필요]**
+- 운영기관 리포트용. 운영자는 §6.4 집계 조회로 날짜·장소·언어별 합계를 받음 **[최종]**
 
 **응답:** 204 No Content
 
@@ -565,6 +589,31 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 
 초대 코드는 Redis 에 해시만 저장, 정한 시간이 지나거나 세션을 **한 번** 만들면 사라짐 (세션 저장이 실패하면 남은 시간 그대로 되돌림). 접근 코드가 하나도 설정되지 않았으면 이 기능 전처럼 `accessCode` 를 검사하지 않음. 해설사 앱은 `#invite=` 를 읽어 세션 만들기(G-01) 접근 코드 칸에 넣음 (`#` 뒤는 서버 로그에 남지 않음).
 
+### 6.6 운영자 공지 · 공지 초안 **[최종]** (구현)
+
+화면 없음 (`/api/docs` 의 Authorize 버튼에 ADMIN_TOKEN). 인증·요청 제한은 §6.4 와 같음. 입력자는 `X-Admin-Name` 헤더(선택, 영문)로 남고, 없으면 `admin`.
+
+| 메서드 · 경로 | 하는 일 |
+| --- | --- |
+| `POST /api/admin/notices` | 공지 추가 → 201 (공지 한 건). 본문 `type`(`tour_cancelled`·`weather`·`event_change`), `title`(200자)·`body`(2,000자) 한국어, 선택 `url`(원문, 같은 URL 이 있으면 409), `translations`(`en`·`th` 직접 입력), `translate`(true면 빠진 언어를 Amazon Translate 로 채움) |
+| `GET /api/admin/notices` | 최근 100건, 번역·입력자(`createdBy`) 포함 |
+| `DELETE /api/admin/notices/{id}` | 삭제 → 204, 없으면 404 |
+| `GET /api/admin/notice-drafts?status=pending` | 자동 수집한 초안(`pending`·`approved`·`rejected`) + 수집 상태 `collect`(`lastOkAt`·`lastError`·`lastErrorAt`) |
+| `POST /api/admin/notice-drafts/{id}/preview` | 운영자가 쓴 한국어 `title`·`body` 를 영어·태국어로 번역해 돌려줌 (저장 안 함) |
+| `POST /api/admin/notice-drafts/{id}/approve` | `type`·`title`·`body` + 확인한 `en`·`th` 를 넣어 공개 → 201 (공지 한 건). 이미 처리한 초안이면 409 |
+| `POST /api/admin/notice-drafts/{id}/reject` | 거절 → 200 (초안). 이미 처리했으면 409 |
+
+- **자동 수집:** 서버 타이머가 1시간마다 궁능유적본부 경복궁 공지 목록에서 새 글의 **제목·날짜·링크만** 초안으로 저장 (`python -m app.cli collect`). 본문은 가져오지 않고, 관람객에게는 운영자가 승인한 것만 나감
+- 공지 id 는 `n-<날짜>-<번호>`, 번호는 그날 가장 큰 번호 + 1 (지운 뒤 다시 넣어도 겹치지 않음)
+
+### 6.7 운영자 해설 일정 **[최종]** (구현)
+
+| 메서드 · 경로 | 하는 일 |
+| --- | --- |
+| `POST /api/admin/tours` | 본문 `{"date": "2026-12-18", "times": ["10:00", "14:00"], "durationMin": 60}` → 201 그 날짜 일정. 시각 1~24개, 길이 10~240분(기본 60). 같은 날짜·시각이 있으면 길이만 바꿈. 지난 날짜는 400 |
+| `GET /api/admin/tours?date=2026-12-18` | 그 날짜 일정 `[{time, durationMin, sessionCode, createdBy}]` |
+| `DELETE /api/admin/tours?date=2026-12-18&time=14:00` | 일정 하나 삭제 → 204, 없으면 404 |
+
 ---
 
 ## 7. 라이브 투어 (구현)
@@ -588,7 +637,7 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 
 - `status`: 연결된 세션이 `live`·`ended`면 그 상태, 아니면 시작 시각 + 해설 길이(기본 60분)가 지났으면 `ended`, 아니면 `upcoming`
 - `sessionCode`: `live`일 때만 있음
-- 일정 입력: 운영자 명령 (`python -m app.cli tours add 2026-10-27 10:00 11:00 ...`) **[확인 필요: 입력 주체]**
+- 일정 입력 **[최종]**: 운영자 API `POST /api/admin/tours` (§6.7) 또는 서버 명령 `python -m app.cli tours add 2026-10-27 10:00 11:00 ...`
 
 ### 7.2 `POST /api/sessions` — 세션 만들기
 
@@ -671,16 +720,18 @@ CloudFront로 배포하고 서비스 워커로 캐시해 오프라인에서 씁�
 sequenceDiagram
   participant G as 해설사 폰 (G-03)
   participant WS as 실시간 통역 컨테이너
-  participant STT as STT 서버 (Whisper turbo)
-  participant TR as Translate
+  participant STT as Amazon Transcribe
+  participant L as GPT-6 Luna (교정·번역)
+  participant TR as Amazon Translate
   participant R as Redis Pub/Sub
   participant T as 관람객 폰 (T-31)
   G->>WS: location (판정 존이 바뀔 때)
-  G->>WS: 발화 오디오 (binary 프레임 1개)
-  WS->>STT: POST /transcribe (오디오 + 위치별 사전)
-  STT-->>WS: 한국어 문장
-  WS->>R: transcript → 해설사
-  WS->>TR: 참여 언어마다 번역
+  G->>WS: 음성 (PCM 조각, 계속)
+  WS->>STT: 스트리밍 (위치별 사용자 지정 어휘)
+  STT-->>WS: 확정된 한국어 문장
+  WS->>L: 고유명사 교정 + 참여 언어마다 번역
+  L-->>WS: 번역 (2초 넘거나 실패하면)
+  WS->>TR: 그 문장만 Translate 로 번역
   WS->>R: subtitle (언어별 채널, 카드 링크)
   R-->>WS: subscribe
   WS-->>G: transcript (미리보기)
@@ -691,15 +742,15 @@ sequenceDiagram
 
 | 방향 | `type` | 내용 |
 | --- | --- | --- |
-| 해설사 → 서버 | (binary) | **발화 하나 = binary 프레임 하나.** VAD로 자른 발화 전체, WebM/Opus 권장 (WAV 16kHz 16bit도 됨), 2MB 이하. (STT를 Transcribe로 바꾼 경우만 PCM 16bit 16kHz 조각) |
-| 해설사 → 서버 | `location` **[추가]** | `{ "type": "location", "poiId": "place:heungnyemun-gate" }` 판정 존에 들어갈 때마다. 이 위치의 사전으로 받아씀 (없으면 사전 없이 → 전각명 인식률 하락) |
+| 해설사 → 서버 | (binary) | **[최종] PCM 16bit mono 16kHz 조각**을 계속 보냄 (운영 `STT_PROVIDER=transcribe`). 옛 Whisper 경로(`whisper_http`)일 때만 발화 하나 = 프레임 하나(WebM/Opus·WAV, 2MB 이하) |
+| 해설사 → 서버 | `location` | `{ "type": "location", "poiId": "place:heungnyemun-gate" }` 위치가 바뀔 때마다 (해설사 콘솔의 자동 GPS 또는 71곳 직접 선택). 그 위치의 Transcribe 어휘(`gungeum-place-<poiId>`)와 교정 힌트로 받아씀. 없으면 공통 어휘만 |
 | 해설사 → 서버 | `mic` | `{ "type": "mic", "on": false }` → 관람객에게 S-04 |
 | 해설사 → 서버 | `ping` | 30초마다 → `pong` |
 | 해설사 → 서버 | `text` (개발용) | `{ "type": "text", "textKo": "…" }` STT 없이 문장 직접 입력. 서버 설정 `ALLOW_TEXT_INPUT=1`일 때만 |
 | 서버 → 해설사 | `presence` | `{ "type": "presence", "participants": 23, "languages": { "en": 15, "th": 8 } }` 접속·이탈 때마다 |
 | 서버 → 해설사 | `transcript` | `{ "type": "transcript", "seq": 41, "textKo": "…" }` 인식 문장 미리보기 |
 | 서버 → 해설사 | `mic` · `session_ended` · `pong` | 마이크 상태 확인, 종료 알림 |
-| 서버 → 해설사 | `error` | `{ "type": "error", "message": "음성 인식 연결에 실패했습니다" }` STT 서버 모두 실패 시 (연속 실패는 한 번만) |
+| 서버 → 해설사 | `error` | `{ "type": "error", "message": "음성 인식 연결에 실패했습니다" }` 음성 인식 연결 실패 시 (연속 실패는 한 번만) |
 
 - 해설사 연결이 끊기면 서버가 마이크를 끈 것으로 처리 → 관람객에게 S-04
 
@@ -727,8 +778,9 @@ sequenceDiagram
 ```
 
 - **놓친 자막은 다시 보내지 않고 `gap`만 보냅니다** (기능 명세서 17-3 제안안 구현). 자막 원문을 서버에 남기지 않기 위해서입니다
+- **번역 [최종]:** 문장마다 GPT-6 Luna 로 번역하고, 2초 안에 안 오거나 답이 이상하면 그 문장만 Amazon Translate 로 번역합니다 (`TRANSLATE_LUNA=1`). 고유명사는 번역 전에 감싸 두었다가 카드 표기로 되돌립니다
 - **번역이 5초 안에 안 되면 한국어 원문을 보냅니다.** 이때 `lang`은 `"ko"`이고 `text`는 한국어입니다 (공지와 같은 규칙). 번역이 실패한 언어는 30초 동안 바로 한국어로 보낸 뒤 다시 번역을 시도합니다
-- 성능 목표: 해설사 발화 끝부터 `subtitle` 수신까지 3초 이내 (N4). 실측 2.03초 (Apple Silicon STT, 번역 제외)
+- 성능 목표: 해설사 발화 끝부터 `subtitle` 수신까지 3초 이내 (N4). Transcribe 실음성 시험에서 문장 확정 → 자막 약 0.7초, 부하 시험 p95 0.2~0.5초 (받아쓰기 시간 제외)
 
 #### 닫는 코드
 
@@ -760,27 +812,30 @@ sequenceDiagram
 | T-43 Chat route | `POST /api/ask` → `route.mjs routeTo` |  |
 | T-44 Amenities | `POST /api/ask` → `route.mjs nearestAmenities` |  |
 | T-50 Notices | `GET /api/notices` |  |
+| T-41 후속 질문 **[최종]** | `POST /api/ask` (`history`·`here`) |  |
+| T-14 코스 출발 **[최종]** | `POST /api/course` (`nearest`) |  |
 | T-51 Passport | `judge.saved()`, `POST /api/stats/visits` |  |
-| G-01 | `POST /api/sessions` |  |
+| G-01 | `POST /api/sessions` | 초대 링크 `#invite=gi_...` 를 접근 코드 칸에 채움 |
 | G-02 | `GET /api/sessions/{code}` |  |
 | G-03 | WS `guide`, `POST /api/sessions/{code}/end` |  |
 | G-04 | `GET /api/sessions/{code}/summary` |  |
 | PNC | `GET /api/card` | 하루 캐시 |
-| S-06 | 모든 POST의 429 |  |
+| S-06 | 모든 POST의 429, 질문·코스의 503 |  |
+| 운영자 **[최종]** | `/api/admin/*` | 화면 없음, `/api/docs` |
 
 ---
 
-## 9. 확인 필요 목록
+## 9. 확인 필요 목록 (모두 정리됨)
 
-| # | 항목 | v0.2 상태 |
+| # | 항목 | 최종 상태 |
 | --- | --- | --- |
-| A1 | `language` 요청 필드 (`/api/ask`, `/api/course`) | **구현** (보내면 우선, 없으면 판정). 팀 승인만 남음 → 기능 명세서 17-11 |
+| A1 | `language` 요청 필드 (`/api/ask`, `/api/course`) | **확정** 보내면 우선, 없으면 판정 (기능 명세서 17-11) |
 | A2 | 카드 링크 문법 | **확정** `[이름](card:id)` |
 | A3 | `/api/card` 응답의 `id`, 전각 카드 `category` | **확정** `id`·`type` 포함, 전각 `category`는 null |
 | A4 | id 체계 통일 | **정리** 카드 id(`b-`/`t-`)와 POI id(`pois.json`의 `place:…`) 두 체계. `serial`로 서로 바꿈 (71곳 모두 serial 있음). 코스 자연 지점만 `nature:<이름>` |
 | A5 | 에러 코드별 조건, 429 기준 | **확정** §1.3 · §1.4 |
-| A6 | 정적 파일 경로·스키마, 해설 파일 경로 규칙 | 정적 파일은 확정 (§5.1). **해설 파일 경로 규칙은 남음** |
-| A7 | `route.mjs`, `judge.mjs` 실제 인자·반환 | 소스 기준 (FE 연동 시 확정) |
-| A8 | 라이브 투어 | **구현** 접근 제어 = `GUIDE_ACCESS_CODE`, 오디오 = 발화 1개 = 프레임 1개(WebM/Opus), 누락 자막 = `gap`만. 운영 접근 코드 값과 배포 방식은 남음 |
-| A9 **[추가]** | 해설사 위치(`location`)와 STT 위치별 사전 | 사전 원본(해설 위치 26곳, 녹음 ID 키)을 `pois.json` id 키로 변환하는 담당·시점 |
+| A6 | 정적 파일 경로·스키마, 해설 파일 경로 규칙 | **확정** §5.1 (해설 음성 `audio/<serial>.mp4`) |
+| A7 | `route.mjs`, `judge.mjs` 실제 인자·반환 | **확정** FE 구현 기준 (`where()` = 지금 있는 곳, `where(Infinity)` = 가장 가까운 곳) |
+| A8 | 라이브 투어 | **확정** 접근 제어 = 운영자 발급 접근 코드 + 1회용 초대 QR(§6.5), 오디오 = PCM 16kHz 조각(Transcribe), 누락 자막 = `gap`만 |
+| A9 | 해설사 위치(`location`)와 STT 위치별 사전 | **확정** 71곳 모두 Transcribe 어휘 `gungeum-place-<poiId>` + 교정 힌트(`STT_HINTS_PATH`) |
 | A10 **[추가]** | 깊은 상태 확인 (`/api/health?deep=1`) | **구현** DB까지 확인 (LLM 제외) |

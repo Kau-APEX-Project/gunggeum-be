@@ -1,3 +1,5 @@
+> **이 서버는 운영에 쓰지 않습니다.** 운영 STT 는 Amazon Transcribe 로 확정(2026-10-27)했고, 이 폴더는 비교·예비용으로 남겨 둔 집 장비 Whisper 서버입니다. (`docs/ARCHITECTURE.md`)
+
 # stt-server (집 서버 음성 인식)
 
 STT 벤치마크 v2의 권장 구성 1안(Z6 G4 + Whisper large-v3-turbo)과 3안(Mac mini 대체)을 띄우는 작은 HTTP 서버입니다. EC2의 realtime 컨테이너가 해설사 발화마다 `POST /transcribe`로 부릅니다.
