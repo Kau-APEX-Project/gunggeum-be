@@ -1,150 +1,136 @@
-# 宮今 학기 중 구현 아키텍처 (v0.2)
+# 궁금 서비스 아키텍처 최종
 
-- 작성: 김병진 (BE) · 2026-10-26
-- 기준 문서: 통합 기능명세서 v0.2 · API 명세서 v0.1 · ERD v0.1 · STT 벤치마크 결과 보고서 v2 · 팀 저장소 `deploy/` (커밋 `0c7d687`)
-- 이전 버전: 최종 제안서 6장 (6.3 학기 중 구현 아키텍처)
+2026-12-16 기준. 실제 AWS 구성, BE·FE 저장소의 배포 코드, 서버 비교 시험 결과를 확인해 정리했습니다. 데이터 구조는 [ERD](notion/ERD_v1.0.md), API는 [API 명세서](notion/API_명세서_v1.0.md), 비용은 [COST.md](COST.md)에 있습니다.
 
-이 문서는 제안서 6장 이후 바뀐 결정을 아키텍처와 BE 코드에 반영한 결과입니다. 바뀌지 않은 원칙(무거운 처리는 폰과 CDN, 서버는 통역과 질의응답, 익명·무저장)은 그대로입니다.
+## 1. 결론
+- **지금 운영 구성을 최종안으로 씁니다.** 앱 서버는 EC2 c7g.large 한 대입니다. 12월 16일 새벽에 t4g.medium에서 바꿨습니다.
+- **같은 구성의 복제 서버가 관람객 5,000명과 조회 초당 250건을 12분 동안 실패 없이 처리했습니다.** CPU는 최대 67.5%였습니다.
+- **서버와 DB는 인터넷에서 직접 닿지 않습니다.** 들어오는 길은 CloudFront, 나가는 길은 NAT 인스턴스 하나씩입니다.
+- **DB는 두 가용 영역에 있습니다.** 대기 DB가 실시간으로 복제하고, 매일 S3에 따로 백업합니다.
+- 앱 서버 한 대로 부족해지면 8장의 확장 구성으로 옮깁니다.
 
-## 1. 제안서 6장 대비 바뀐 것
+## 2. 아키텍처 그림
+![궁금 서비스 아키텍처 최종: 관람객과 해설사가 CloudFront를 거쳐 Private subnet의 앱 서버로 연결되고, 다른 가용 영역에 대기 DB가 있는 구성](diagrams/architecture-final.png)
 
-| 항목 | 제안서 6장 | 지금 (v0.2) | 근거 |
-|---|---|---|---|
-| 질의응답·코스 LLM | Amazon Bedrock (Claude) | **OpenAI GPT-6 Luna** (`OPENAI_API_KEY`) | 기능명세서 v0.2, deploy |
-| 임베딩 | (pgvector) | Bedrock Titan v2, 1024차원 | 기능명세서 v0.2, ERD 2.2 |
-| RAG 흐름 | 검색 → 답변 | 의도 분류 → 한국어로 옮겨 검색(벡터+키워드) → LLM 이 근거 최대 8개 선택 → 답변 | 기능명세서 v0.2 T-41 |
-| 실시간 음성 인식 | Amazon Transcribe 스트리밍 | **집 서버 Whisper large-v3-turbo + 위치별 받아쓰기 사전** (1안), Mac mini 대체 (3안) | STT 벤치마크 v2 4.3 |
-| 고유명사 교정 | 사전 매칭 + 퍼지 매칭 | 위치별 **받아쓰기 사전**(Whisper prompt)이 기본. 후처리 사전(자모 Jaro-Winkler 0.85)은 약한 엔진(Transcribe)일 때만 | STT 벤치마크 v2 4.1 |
-| 지원 언어 | 영어 + 2차(베·태·인니 중 1) | **영어 · 태국어** (+ 한국어 콘텐츠) | 기능명세서 v0.2 (10/7 회의) |
-| 앱 ↔ 서버 언어 코드 | — | `ko` · `en` · `th` (서버가 팀 로직의 '한국어'·'English'·'ภาษาไทย' 와 변환) | API 명세서 v0.1 |
-| 길찾기 | 폰 A* | 폰 다익스트라 (`route.mjs`, `paths.geojson`) | 기능명세서 v0.2 T-16 |
-| 방문 판정 | 폴리곤·반경 진입 | 판정 존 48개, 7초 → 해설, 25초 → 스탬프 (`judge.mjs`) | 기능명세서 v0.2 T-13 |
-| 코스 추천 | 칩 → 서버 그래프 최적화 | 자유 문장 → LLM 2회 → 폰 `fitCourse` 가 실제 시간으로 맞춤 | 기능명세서 v0.2 T-15 |
-| 서버 구성 | Nginx · API · 실시간 통역 · PostgreSQL · Redis | 같음 + **집 STT 서버**(EC2 밖) | — |
+빨간 선은 실시간 통역, 흰 선은 요청과 응답, 점선은 백업·복제·배포입니다. 원본은 [`diagrams/architecture-final.drawio`](diagrams/architecture-final.drawio)이며 draw.io에서 고칠 수 있습니다. 2쪽은 8장의 확장 구성입니다.
 
-## 2. 구성도
-
-![학기 중 구현 아키텍처 v0.2](diagrams/architecture-v0.2.png)
-
-원본: [`diagrams/architecture-v0.2.drawio`](diagrams/architecture-v0.2.drawio) (draw.io 로 열어 수정). 다시 만들기: `python3 docs/diagrams/build_architecture.py`
-
-같은 내용의 텍스트 구성도:
-
-```mermaid
-flowchart LR
-  subgraph Phone["폰 (PWA)"]
-    T["관람객: 지도·판정·길찾기·카드 캐시"]
-    G["해설사: VAD · 위치(judge.mjs) · 마이크"]
-  end
-  CF["CloudFront (HTTPS)"]
-  S3["S3: PWA · servermap · visit · photos"]
-  subgraph EC2["EC2 t4g.medium · Docker Compose"]
-    N["Nginx: 라우팅 · 속도 제한 · JSON 에러"]
-    A["api (FastAPI): ask · card · course · sessions · tours · notices · stats"]
-    R["realtime (FastAPI WS): 해설사·관람객 소켓, 번역, 카드 링크"]
-    DB[("PostgreSQL + pgvector: docs(콘텐츠) · 운영 테이블 7개")]
-    RD[("Redis: 세션 상태 · 자막 Pub/Sub")]
-  end
-  subgraph Home["집 장비 (사설 터널)"]
-    Z6["1안 Z6 G4: Whisper turbo (faster-whisper fp16)"]
-    MM["3안 Mac mini: Whisper turbo (mlx)"]
-  end
-  OA["OpenAI GPT-6 Luna"]
-  BR["Bedrock Titan 임베딩"]
-  TR["Amazon Translate"]
-  T -- "/api/*" --> CF
-  G -- "/ws/*" --> CF
-  CF -- 정적 파일 --> S3
-  CF --> N
-  N --> A
-  N --> R
-  A --> DB
-  A --> RD
-  A --> OA
-  A --> BR
-  R --> RD
-  R --> DB
-  R -- "발화마다 POST /transcribe" --> Z6
-  R -. "1안 실패 시" .-> MM
-  R --> TR
-```
-
-**제안서 그림(draw.io)에서 고칠 곳**
-1. AI Services 박스: `Bedrock (Claude) RAG 질의응답` → `OpenAI GPT-6 Luna (외부 API)` + `Bedrock Titan 임베딩`, `Transcribe 실시간 음성인식` → 점선(대안) 표시
-2. EC2 밖에 **집 장비(Z6 G4 · Mac mini)** 박스 추가, `실시간 통역` 컨테이너에서 화살표 "STT (사설 터널)"
-3. `외부 GPU (Colab·Kaggle·학교)` 박스는 학습·TTS 용도로 그대로 둠 (실시간 STT 와 별개)
-
-## 3. 실시간 통역 흐름 (제안서 6.4 갱신)
-
-| 단계 | 처리 위치 | 내용 | 예상 시간 |
-|---|---|---|---|
-| 1 | 해설사 폰 | VAD 로 발화 하나를 자름 → WebSocket binary 프레임 1개 (WebM/Opus ≈ 23KB / 7.6초) | 발화 끝 + 업로드 |
-| 2 | realtime | 해설사 현재 위치의 사전으로 prompt 생성 (`경복궁 해설입니다. 흥례문, 영제교.`) | ~0 |
-| 3 | 집 서버 | Whisper turbo 받아쓰기 (1안 실패 시 3안) | 0.28초 (Z6 G4) / 1.61초 (Mac mini) |
-| 4 | realtime | (Transcribe 일 때만) 후처리 사전 | 0.5ms |
-| 5 | Translate | 참여 언어마다 1번 (사람 수 아님) | 0.2~0.4초 |
-| 6 | Redis → WS | 언어별 자막 + 카드 링크, 해설사에게 인식 문장 미리보기 | ~0.1초 |
-
-- 발화 단위라 자막은 **해설사가 한 문장을 끝낸 뒤** 나옵니다 (스트리밍처럼 말하는 도중 나오지 않음). 벤치마크 발화 길이 4~13초.
-- 측정: 이 Mac(Apple Silicon, mlx)에서 실제 한국어 음성 4.5초 → 자막까지 2.03초 (번역 제외). Z6 G4 는 보고서 기준 STT 0.28초라 1초 안쪽 예상.
-- 위치별 사전 효과 (같은 측정): 사전 없이 `흥예문`·`영재교` → 사전 넣고 `흥례문`·`영제교`.
-
-## 4. 해설사 폰(FE)이 지켜야 할 것
-
-| 항목 | 내용 |
-|---|---|
-| 오디오 | 발화 하나 = binary 프레임 하나. WebM/Opus 권장 (WAV 16kHz 16bit 도 됨). 2MB 이하 |
-| 위치 | 판정 존에 들어갈 때마다 `{"type":"location","poiId":"place:..."}` (`pois.json` id). 위치를 모르면 사전 없이 받아씀 → 전각명 인식률 하락 |
-| 마이크 | 켜고 끌 때 `{"type":"mic","on":true/false}` → 관람객 S-04 |
-| 연결 유지 | 30초마다 `{"type":"ping"}` (CloudFront·Nginx 유휴 끊김 방지) |
-| 관람객 재연결 | 다시 붙으면 `{"type":"resume","lastSeq":N}` → 놓친 구간은 `gap` 으로만 옴 (재전송 없음) |
-
-## 5. 집 서버 연결
-
-- EC2 → 집 서버는 공유기 포트를 열지 않고 사설 터널(Tailscale·WireGuard·Cloudflare Tunnel 중 택1)로 연결합니다. `STT_HTTP_URLS` 에 1안·3안 주소를 순서대로 넣으면 앞이 실패할 때 다음으로 넘어갑니다.
-- 둘 다 실패하면 해설사 화면에 "음성 인식 연결에 실패했습니다"가 한 번 뜹니다. 클라우드로 바로 넘어가는 자동 전환은 아직 없습니다 (`STT_PROVIDER=transcribe` 로 바꿔 다시 띄우면 2 대안).
-- 집 서버는 음성을 디스크에 쓰지 않고 메모리에서 처리합니다 (G-01 "NOT stored").
-
-## 6. 데이터 저장 위치 (ERD v0.1 반영)
-
-| 저장 위치 | 담는 것 | 상태 |
+## 3. 구성 요소
+| 영역 | 구성 | 하는 일 |
 |---|---|---|
-| PostgreSQL `docs` | 전각 문단·용어집 585개 + Titan 임베딩 (팀 로직이 씀) | 팀 deploy 그대로. ERD 2절의 `building`·`building_paragraph`·`term` 3테이블 구조는 역설계 초안이라 실제 DB 와 다름 (ERD E1) |
-| PostgreSQL 운영 테이블 | `live_session` · `session_language` · `session_card_mention` · `tour_schedule` · `notice` · `notice_translation` · `visit_stat` | 구현 (처음 요청 때 자동 생성) |
-| Redis | `session:{code}` (status · micOn · startedAt · guideName · location), listeners · peak · cards · seq, 언어별 채널 | 구현. 재전송 버퍼(`buffer:{lang}`)는 두지 않음 (17-3 제안안) |
-| S3 | PWA · `servermap/` · `visit/` (pois · 판정 존) · `photos/` | 팀 deploy |
-| 기기 | 언어 · 판정 상태 · 카드 캐시 | FE |
+| 앱 주소 | Route 53 · ACM · CloudFront (gunggeum.kr) | 앱 화면(PWA), 사진, 오디오를 S3에서 전달 |
+| API 주소 | CloudFront (CloudFront 기본 주소) | `/api`·`/ws` 는 앱 서버로, 지도 타일은 S3로 연결 |
+| 들어오는 길 | CloudFront VPC 오리진 | 공인 IP가 없는 앱 서버에 사설로 연결 |
+| 앱 서버 | EC2 c7g.large, 디스크 30GB (가용 영역 A, Private) | 아래 컨테이너 5개 실행 |
+| 컨테이너 | Nginx | 경로 나누기, IP별 요청 제한, 에러 형식 통일 |
+| 컨테이너 | api (FastAPI) | 질문, 카드, 코스, 세션, 일정, 공지, 집계, 운영자 API |
+| 컨테이너 | realtime (FastAPI WebSocket) | 해설사 음성을 받아 자막을 만들고 관람객에게 전달 |
+| 컨테이너 | PostgreSQL 17 + pgvector | 콘텐츠 585건과 임베딩, 운영 테이블 10개 |
+| 컨테이너 | Redis 7 | 세션 상태, 자막 전달. 디스크에 저장하지 않음 |
+| 대기 DB | EC2 t4g.micro, 디스크 20GB (가용 영역 C, Private) | 기본 DB 실시간 복제, 장애 때 수동 승격 |
+| 나가는 길 | NAT 인스턴스 t4g.nano · S3 게이트웨이 엔드포인트 | 외부 API 호출, S3 백업 |
+| AI | OpenAI GPT-6 Luna · Bedrock Titan · Transcribe · Translate | 질의응답·코스·자막 교정과 번역 / 임베딩 / 음성 인식 / 예비 번역과 공지 번역 |
+| 배포 | GitHub Actions + OIDC | BE는 SSM으로 앱 서버에, FE는 S3에 배포. AWS 키를 저장하지 않음 |
+| 감시 | CloudWatch 알람 12개 · SNS 메일 · AWS Budgets | CPU, 메모리, 디스크, 복제 끊김·지연, 서버 상태, 비용 $40·$50 |
+
+## 4. 주요 흐름
+**관람객:** gunggeum.kr에서 앱을 받고, 질문·코스·자막은 API 주소로 요청합니다. 지도, 길찾기, 방문 판정, 카메라 인식은 폰에서 처리합니다.
+
+**실시간 통역**
+
+1. 해설사 폰이 음성(PCM 16kHz)과 위치를 WebSocket으로 보냅니다.
+2. Transcribe가 위치별 어휘로 받아씁니다.
+3. 서버가 고유명사 사전과 GPT-6 Luna로 문장을 교정합니다.
+4. GPT-6 Luna가 참여 언어마다 한 번씩 번역합니다. 2초를 넘기거나 실패하거나 교정으로 문장이 바뀌면 그 문장은 Translate로 번역합니다.
+5. Redis를 거쳐 관람객에게 자막과 카드 링크를 보냅니다.
+
+번역 횟수는 관람객 수가 아니라 언어 수로 정해집니다. 자막 원문은 DB에 저장하지 않습니다.
+
+**공지:** 서버가 매시간 경복궁 공지를 초안으로 모으고, 운영자가 승인한 것만 공개합니다.
+
+## 5. 서버 선택 근거
+운영 서버 이미지를 복제해 네 가지 서버에 같은 부하를 준 결과입니다.
+
+![서버 4대 비교 그래프: 조회 성공률, 자막 지연, CPU, 메모리, 접속 시간, 한 달 정가](diagrams/server-compare.png)
+
+그래프의 파란색은 시험 당시 운영 서버(t4g.medium unlimited)입니다.
+
+| 5,000명, 조회 초당 250건, 12분 | t4g.medium standard | t4g.medium unlimited (이전 운영) | **c7g.large (최종)** | m7g.large |
+|---|---|---|---|---|
+| 조회 성공률 | 11.3% | 100% | **100%** | 100% |
+| 접속 실패 | 38명 | 0명 | **0명** | 0명 |
+| 한국어 / 영어 자막 지연 p95 (초) | 9.04 / 15.69 | 0.26 / 0.60 | **0.18 / 0.51** | 0.17 / 0.50 |
+| 접속에 걸린 시간 p95 (초) | 340.8 | 5.99 | **0.37** | 0.30 |
+| CPU 최대 | 70.4% (제한 걸림) | 87.1% | **67.5%** | 52.2% |
+| 메모리 최대 | 39.8% | 34.8% | **34.8%** | 17.4% |
+| 서버 정가 (한 달) | 약 $30 | 약 $30 + 초과 크레딧 | **약 $60** | 약 $73 |
+
+- **c7g.large를 고른 이유:** 5,000명에서 CPU 여유가 더 있고, 한꺼번에 접속할 때 걸리는 시간(p95)이 6.0초에서 0.4초로 줄었습니다. CPU 크레딧 제한도 없습니다.
+- **standard를 쓰지 않는 이유:** 크레딧이 떨어지면 CPU가 20%로 제한됩니다. 시험 서버는 크레딧 0에서 시작해 5,000명에서 무너졌습니다.
+- **t4g.medium unlimited에서 바꾼 이유:** 실패는 없었지만 CPU가 87.1%까지 올라 여유가 적었습니다. 비용은 가장 쌉니다.
+- **m7g.large를 고르지 않은 이유:** 늘어난 메모리를 이번 부하에서는 쓰지 않았습니다.
+
+자막 지연은 받아쓰기가 나온 뒤부터 잰 값입니다. 타입마다 한 번씩, CloudFront를 거치지 않고 시험했습니다.
+
+## 6. 보안과 장애 대비
+| 상황 | 대비 |
+|---|---|
+| 외부에서 서버로 직접 접속 | 서버와 DB에 공인 IP가 없음. 앱 서버는 CloudFront에서 오는 80번과 DB 서버에서 오는 5432번만 허용. SSH 대신 SSM 사용 |
+| 요청 몰림·악용 | IP별 분당 제한: 질문·코스 30회, 세션 생성 5회, 운영자 API 30회, 그 밖의 API 120회. 통역 연결은 IP당 동시 100개 |
+| 기본 DB 장애 | 대기 DB를 수동으로 승격하고 앱의 DB 주소를 바꿈 (목표 15분). 마지막 몇 초의 데이터는 잃을 수 있음 |
+| 실수로 데이터 삭제 | 매일 새벽 4시쯤 S3 백업. 12월 13~15일분이 있는 것을 확인함 |
+| OpenAI 번역 지연·실패 | 그 문장만 Translate로 번역. Translate도 실패하면 한국어 원문을 보냄 |
+| 잘못된 배포 | 배포 뒤 버전을 확인하고, 맞지 않으면 직전 커밋으로 자동 복구 |
 
 ## 7. 비용
+**항상 나가는 비용은 한 달에 약 $80입니다** (정가 계산, 1달러 1,400원이면 약 11만 원).
 
-다시 계산한 결과는 [`COST.md`](COST.md). 요약: 학기 중 약 17만(제안서 23만), 운영 월 109만 / 226만 / 356만(제안서 184 / 376 / 733만), 매출 대비 18% / 16% / 12%.
-음성 인식이 클라우드 종량제에서 GPU 고정비로 바뀌고 LLM 단가가 낮아져 줄었으며, 대신 번역(Translate)이 가장 큰 항목이 됩니다.
+| 항목 | 한 달 |
+|---|---|
+| 앱 서버 c7g.large | $59.6 |
+| 대기 DB t4g.micro | $7.6 |
+| NAT 인스턴스 t4g.nano | $3.8 |
+| 디스크 58GB | $5.3 |
+| 공인 IP 1개 (NAT) | $3.7 |
 
-## 8. 남은 결정 (BE 관점)
+여기에 음성 인식(시간당 약 $0.6), 도메인, 예비 번역 요금이 쓴 만큼 더해집니다. OpenAI 요금은 AWS와 별도입니다. AWS 청구 기록의 크레딧 적용 전 사용액은 11월 약 $48, 12월 1~14일 약 $30이며, 모두 t4g.medium을 쓰던 때입니다. 12월에는 음성 인식 $5.7이 들어 있습니다.
 
-| # | 내용 | 관련 |
+## 8. 확장 구성 (아직 만들지 않은 계획)
+![확장 아키텍처: 두 가용 영역의 Fargate, RDS Multi-AZ, ElastiCache, ALB, WAF로 옮긴 목표 구성](diagrams/architecture-target-final.png)
+
+| 지금 | 확장 후 | 옮기는 때 |
 |---|---|---|
-| 1 | `GUIDE_ACCESS_CODE` 운영 값과 배포 방식 | 기능명세서 17-1 |
-| 2 | 위치별 사전 파일: 원본 `hints_by_location.json` 키(녹음 ID별)를 `pois.json` id 로 바꾸는 담당·시점 | STT v2, 이 문서 4절 |
-| 3 | 해설 위치 26곳(STT 사전)과 판정 대상 71곳(`judge.mjs`)의 대응 — 붙어 있는 위치는 사전을 합쳐야 함 | STT v2 2.4 |
-| 4 | 집 서버 터널 방식과 장비 상시 가동 여부 | 이 문서 5절 |
-| 5 | 2 대안(Transcribe)으로 자동 전환할지 | 이 문서 5절 |
-| 6 | 콘텐츠 DB 를 ERD 3테이블 구조로 바꿀지, 지금 `docs` 1테이블을 유지할지 | ERD E1 |
+| EC2 한 대의 컨테이너 | ECS Fargate (두 가용 영역) + ALB | 서버 한 대로 부족하거나 무중단 운영이 필요할 때 |
+| DB 컨테이너 + 대기 DB | RDS PostgreSQL Multi-AZ | 장애 때 자동 전환이 필요할 때 |
+| Redis 컨테이너 | ElastiCache | 통역 서버가 2대 이상일 때 |
+| NAT 인스턴스 | 가용 영역별 NAT Gateway | Fargate로 옮길 때 |
+| Nginx 요청 제한 | WAF 추가 | 정식 공개로 악성 요청이 걱정될 때 |
+| `.env` 파일 | Secrets Manager | Fargate로 옮길 때 |
 
-## 9. 목표 운영 아키텍처 (3년차 · B2G)
+## 9. 검증 항목
+| 항목 | 결과 |
+|---|---|
+| 관람객 5,000명 + 조회 초당 250건 | 완료. 12분 동안 접속·조회·질문 실패 0건 (운영과 같은 타입의 복제 서버) |
+| 자막 전달 지연 | 완료. 5,000명에서 받아쓰기 이후 p95 한국어 0.18초, 영어 0.51초 (c7g.large) |
+| 서버 타입 비교 | 완료. t4g.medium 2종, c7g.large, m7g.large |
+| Private subnet에서 NAT를 거친 Transcribe·OpenAI 호출 | 완료. 시험 중 받아쓰기와 자막 교정·번역 동작 확인 |
+| 현장 실시간 통역 | 완료. 12월 14일 경복궁 근정전에서 자막 전달 확인 |
+| DB 실시간 복제 | 완료. 복제 끊김·지연 알람 모두 정상 |
+| DB 매일 백업 | 완료. 12월 13~15일 백업 파일 확인 |
+| 앱 서버 c7g.large 변경 | 완료. 12월 16일 변경 뒤 접속, DB 복제, 알람 12개 정상 확인 |
+| 자동 배포 | 완료. GitHub Actions로 BE·FE 배포 |
 
-![목표 운영 아키텍처 v0.2](diagrams/architecture-target-v0.2.png)
+## 10. 운영하면서 주의할 점
+- **앱 서버와 NAT 인스턴스는 한 대씩입니다.** 앱 서버가 멈추면 질문과 통역이, NAT가 멈추면 음성 인식과 AI 호출이 끊깁니다. 서버 이미지는 큰 행사 전에 새로 만들어 둡니다.
+- **gunggeum.kr이 쓰는 S3 버킷은 이름에 `test`가 들어 있지만 운영 중입니다.** 지우면 앱이 열리지 않습니다.
 
-원본: `diagrams/architecture-v0.2.drawio` 의 2쪽. 구현 아키텍처와 같은 컨테이너 이미지를 관리형 서비스로 옮긴 구성입니다 (제안서 6.6 전환 방식 그대로).
-
-| 구성 | 구현 (v0.2) | 목표 운영 | 바뀐 이유 |
-|---|---|---|---|
-| 입구 | CloudFront 기본 주소 | Route 53 + ACM 도메인, **WAF**(LLM · 세션 생성 요청 제한) | 정식 서비스 · 익명 서비스 비용 방어 |
-| API · 실시간 통역 | EC2 한 대의 컨테이너 | **ECS Fargate** 서비스 2개, AZ 2개, ALB(WebSocket) 뒤 | 가용성 · 부하 성격별 확장 |
-| 음성 인식 | 집 서버 Whisper (1안) · Mac mini (3안) | **[제안] STT 서비스: EC2 GPU 에서 같은 Whisper turbo + 위치별 사전**, AZ 별 · Auto Scaling. 장애 · 초과분은 Transcribe(위치별 어휘 + 후처리 사전) | B2G 운영에 집 장비는 못 씀. 3년차 통역량이면 자체 GPU 가 클라우드 STT 보다 쌀 가능성 (STT 벤치마크 v2 정확도 기준 유지) |
-| LLM | OpenAI GPT-6 Luna (`.env` 키) | 같음. 키는 **Secrets Manager**, 호출은 AZ별 NAT 경유 | — |
-| DB · 캐시 | PostgreSQL · Redis 컨테이너 | **RDS PostgreSQL Multi-AZ**(PostGIS · pgvector), **ElastiCache** 복제본 | 데이터센터 장애 대비 |
-| 데이터 수집 | 운영자 CLI · AI 배치 | **EventBridge + Lambda** (공지 10분 · 문서 주 1회) | 상시 서버 불필요 |
-| 학습 · TTS | 외부 GPU (Colab 등) | EC2 GPU 필요할 때만 | 재학습 정기화 시 |
-
-[제안] STT 서비스는 팀 결정 전입니다. 대안은 (1) 처음부터 클라우드 STT(Transcribe 2 대안 또는 CLOVA 2안)만 쓰는 것, (2) 학기 후에도 집 장비를 쓰는 것(B2G 가용성 요건 때문에 권장하지 않음)입니다. GPU 인스턴스 비용과 3년차 통역 분량을 같이 놓고 정해야 합니다.
+## 11. v0.3에서 바뀐 것
+| 항목 | v0.3 (11/2) | 최종 |
+|---|---|---|
+| 앱 주소 | CloudFront 기본 주소 | gunggeum.kr (Route 53 · ACM). 앱과 API의 CloudFront를 나눔 |
+| 자막 번역 | Translate | GPT-6 Luna, 늦거나 실패하면 Translate |
+| 자막 교정 | 고유명사 사전 | 사전 + GPT-6 Luna |
+| 공지 | 운영자가 직접 입력 | 매시간 자동 수집 후 운영자 승인 |
+| 배포 | SSM 배포 계획 | BE·FE 모두 GitHub Actions 자동 배포 |
+| 질문·코스 요청 제한 | 분당 10회 | 분당 30회 |
+| 감시 | 알람 계획 | 알람 12개와 메일 알림 |
+| 서버 크기 | 시험 전 | 5,000명 비교 시험으로 확정 |

@@ -1,0 +1,20 @@
+erDiagram
+    visit_stat {
+        date stat_date PK
+        text poi_id PK
+        text lang PK
+        text event PK "audio, stamp"
+        int count
+    }
+    guide_access {
+        int id PK "항상 1"
+        text code_hash "해시만"
+        timestamptz updated_at
+        text updated_by
+    }
+    notice_collect {
+        int id PK "항상 1"
+        timestamptz last_ok_at
+        text last_error
+        timestamptz last_error_at
+    }

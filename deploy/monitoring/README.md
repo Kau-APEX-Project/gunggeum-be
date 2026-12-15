@@ -1,4 +1,4 @@
-# 서버 지표 · 알람 (학기 중 아키텍처 v0.3)
+# 서버 지표 · 알람 ([서비스 아키텍처](../../docs/ARCHITECTURE.md))
 
 EC2 기본 지표에는 메모리 · 디스크가 없고, DB 는 컨테이너라 복제 상태도 안 보인다. 그래서 두 서버가 1분마다 직접 CloudWatch 로 보낸다.
 
@@ -8,6 +8,13 @@ EC2 기본 지표에는 메모리 · 디스크가 없고, DB 는 컨테이너라
 | `ReplicationLagBytes` | 앱 서버 (기본 DB) | `gunggeum-db-replication-lag`: 5분 연속 64MB 초과 |
 | `MemoryUsedPercent` (InstanceId) | 앱 서버 · 대기 DB | `gunggeum-app-memory-high`, `gunggeum-db-standby-memory-high`: 5분 연속 90% 초과 |
 | `DiskUsedPercent` (InstanceId) | 앱 서버 · 대기 DB | `gunggeum-app-disk-high`, `gunggeum-db-standby-disk-high`: 3분 연속 85% 초과 |
+
+EC2 기본 지표로 거는 알람은 6개입니다. 위 6개와 합쳐 모두 12개입니다.
+
+| 지표 (네임스페이스 `AWS/EC2`) | 알람 |
+| --- | --- |
+| `CPUUtilization` | `gunggeum-app-cpu-high`, `gunggeum-db-standby-cpu-high`, `gunggeum-nat-cpu-high`: 5분 평균 70% 초과가 3번 연속 |
+| `StatusCheckFailed` | `gunggeum-app-status-check`, `gunggeum-db-standby-status-check`, `gunggeum-nat-status-check`: 3분 연속 실패 |
 
 알람은 모두 SNS `gunggeum-alarms` (메일) 로 간다.
 

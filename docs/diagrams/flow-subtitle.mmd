@@ -1,0 +1,15 @@
+flowchart TB
+  A[해설사 마이크<br/>PCM 16kHz] --> B[Amazon Transcribe<br/>위치별 어휘]
+  B --> C[표기 표·위치별 사전<br/>1차 교정]
+  C --> D[GPT-6 Luna 교정<br/>한도 3초]
+  C --> E[GPT-6 Luna 번역<br/>한도 2초]
+  D --> F{교정이 문장을<br/>바꿨나}
+  E --> F
+  F -- 아니요 --> G[Luna 번역 사용]
+  F -- 예 --> H[Amazon Translate로<br/>다시 번역]
+  E -- 실패·초과 --> H
+  H -- 실패 --> K[한국어 원문]
+  G --> I[카드 링크 붙이기]
+  H --> I
+  K --> I
+  I --> J[Redis Pub/Sub<br/>관광객 화면]

@@ -1,0 +1,42 @@
+erDiagram
+    docs }|..o| POI : "meta.serial = serial"
+    POI }|..|{ ZONE : "zoneIds"
+    POI }o..o{ PATH : "approachNodes = nodes"
+    POI ||..|| PIN : "id = nameId"
+    docs {
+        text id PK "b-160-0, t-24"
+        int pos "넣은 순서"
+        text document "한국어 본문"
+        jsonb meta "이름, 번역, 사진, 좌표"
+        vector embedding "1024차원"
+    }
+    POI {
+        string id PK "place:gyotaejeon"
+        int serial "151~227"
+        string name
+        string category "gate, hall"
+        string group "권역 대표 전각"
+        array pin "경도, 위도"
+        array zoneIds
+        array approachNodes
+    }
+    ZONE {
+        string id PK
+        string kind "yard, band, gate"
+        string pois
+        number area
+        polygon geometry
+    }
+    PIN {
+        string id PK
+        string nameId "전각일 때 POI id"
+        string category "6종류"
+        string name "ko, en, th"
+        point geometry
+    }
+    PATH {
+        string id PK
+        array nodes "OSM 노드 id"
+        string access
+        linestring geometry
+    }

@@ -1,0 +1,35 @@
+erDiagram
+    live_session ||--o{ session_language : "cascade"
+    live_session ||--o{ session_card_mention : "cascade"
+    live_session |o--o{ tour_schedule : "set null"
+    live_session {
+        text code PK "GB-1042"
+        text title
+        text guide_name
+        text guide_token_hash "해시만"
+        boolean consent
+        text source_lang "기본 ko"
+        text status "waiting, live, ended"
+        timestamptz started_at
+        timestamptz ended_at
+        int peak_participants
+    }
+    session_language {
+        text session_code PK,FK
+        text lang PK
+        int peak_count
+    }
+    session_card_mention {
+        text session_code PK,FK
+        text card_id PK
+        int count
+    }
+    tour_schedule {
+        int id PK
+        date tour_date UK
+        time start_time UK
+        int duration_min "기본 60"
+        text session_code FK
+        text created_by
+        timestamptz created_at
+    }

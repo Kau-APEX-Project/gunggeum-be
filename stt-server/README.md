@@ -1,5 +1,7 @@
 # stt-server (집 서버 음성 인식)
 
+> 운영에서는 Amazon Transcribe를 쓰므로 이 서버를 띄우지 않습니다. `STT_PROVIDER=whisper_http`로 바꿀 때 쓰는 대안입니다.
+
 STT 벤치마크 v2의 권장 구성 1안(Z6 G4 + Whisper large-v3-turbo)과 3안(Mac mini 대체)을 띄우는 작은 HTTP 서버입니다. EC2의 realtime 컨테이너가 해설사 발화마다 `POST /transcribe`로 부릅니다.
 
 ## 실행 (Z6 G4, Ubuntu + NVIDIA)

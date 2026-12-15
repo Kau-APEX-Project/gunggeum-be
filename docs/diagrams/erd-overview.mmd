@@ -1,0 +1,14 @@
+erDiagram
+    direction LR
+    POI ||..|{ DOCS : "serial"
+    POI ||..o{ ZONE : "zoneIds"
+    POI }o..o{ PATH_GRAPH : "approachNodes"
+    POI ||..o{ DEVICE_VISIT : "기기에만 저장"
+    POI ||..o{ VISIT_STAT : "익명 합계"
+    DOCS ||..o{ SESSION_CARD_MENTION : "card_id"
+    LIVE_SESSION ||--o{ SESSION_CARD_MENTION : "언급 카드"
+    LIVE_SESSION ||--o{ SESSION_LANGUAGE : "참여 언어"
+    LIVE_SESSION |o--o{ TOUR_SCHEDULE : "session_code"
+    LIVE_SESSION ||..|| REDIS_SESSION : "진행 중에만"
+    NOTICE ||--o{ NOTICE_TRANSLATION : "영어·태국어"
+    NOTICE |o--o{ NOTICE_DRAFT : "승인하면 연결"

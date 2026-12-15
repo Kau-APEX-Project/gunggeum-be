@@ -1,0 +1,30 @@
+erDiagram
+    notice ||--o{ notice_translation : "cascade"
+    notice |o--o{ notice_draft : "set null"
+    notice {
+        text id PK "n-날짜-순번"
+        text type
+        text title "한국어"
+        text body "한국어"
+        text source_url UK
+        timestamptz published_at
+        timestamptz collected_at
+        text created_by
+    }
+    notice_translation {
+        text notice_id PK,FK
+        text lang PK "en, th"
+        text title
+        text body
+    }
+    notice_draft {
+        text id PK "원문 글 번호"
+        text title
+        date notice_date
+        text source_url UK
+        text status "pending, approved, rejected"
+        text notice_id FK
+        timestamptz collected_at
+        text decided_by
+        timestamptz decided_at
+    }
